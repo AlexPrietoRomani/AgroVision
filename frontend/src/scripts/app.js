@@ -263,7 +263,7 @@ function renderActiveIndexBadges(indices) {
     const isActive = selected.has(index);
     const badgeClass = isActive
       ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-      : "bg-stone-100 text-stone-400 border-stone-200";
+      : "bg-stone-100 text-stone-600 border-stone-200";
     const icon = isActive ? "fa-circle-check" : "fa-circle";
     return `<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border ${badgeClass}" title="${isActive ? "Variable activa" : "Variable no activa"}"><i class="fa-solid ${icon} text-[9px]"></i>${INDEX_LABELS[index]}</span>`;
   }).join("");
@@ -570,7 +570,7 @@ function renderFloatingParcels() {
           </div>
         `;
       }).join("")
-    : '<div class="text-xs text-stone-500 py-2">Sin parcelas aún.</div>';
+    : '<div class="text-xs text-stone-300 py-2">Sin parcelas aún.</div>';
 
   // Actualizar el botón principal y el estado en el widget
   const activeParcel = parcels.find(p => p.id === activeId);
@@ -617,7 +617,7 @@ async function refreshParcels() {
   if ($("parcelas-list")) {
     $("parcelas-list").innerHTML = parcels.length
       ? parcels.map((p) => `<li data-pid="${esc(p.id)}" title="Ir a la parcela" class="flex items-center justify-between bg-stone-50 border border-stone-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-stone-100"><span class="font-semibold text-stone-700 text-[11px]"><i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i>${esc(p.name)}</span><i class="fa-solid fa-crosshairs text-stone-400"></i></li>`).join("")
-      : '<li class="text-stone-500">Sin parcelas aún.</li>';
+      : '<li class="text-stone-600">Sin parcelas aún.</li>';
   }
 
   renderFloatingParcels();
@@ -1149,7 +1149,7 @@ $("btn-heatmap").addEventListener("click", async () => {
   if (!fid) return notify("Selecciona una parcela", "");
   const idx = currentIndex;
   track("heatmap", { field_id: fid, index: idx });
-  $("heatmap-box").innerHTML = '<span class="text-xs text-stone-500">Generando…</span>';
+  $("heatmap-box").innerHTML = '<span class="text-xs text-stone-700">Generando…</span>';
   try {
     const r = await api("/vegetation/" + idx + "/raster", { method: "POST", body: JSON.stringify({ field_id: fid }) });
     if (r.ok) { const url = URL.createObjectURL(await r.blob()); $("heatmap-box").innerHTML = `<img src="${url}" class="max-w-full rounded shadow" />`; }
@@ -2529,7 +2529,7 @@ function closeTelemetryModal() {
 }
 async function loadTelemetryEvents() {
   const content = $("telemetry-content");
-  content.innerHTML = '<p class="text-xs text-stone-500">Cargando eventos...</p>';
+  content.innerHTML = '<p class="text-xs text-stone-600">Cargando eventos...</p>';
   try {
     let events = [];
     try {
@@ -2547,7 +2547,7 @@ async function loadTelemetryEvents() {
       } catch {}
     }
     if (!events || events.length === 0) {
-      content.innerHTML = '<p class="text-xs text-stone-500">Sin eventos en esta sesión.</p>';
+      content.innerHTML = '<p class="text-xs text-stone-600">Sin eventos en esta sesión.</p>';
       return;
     }
     renderTelemetryEvents(events, content);
@@ -2567,9 +2567,9 @@ function renderTelemetryEvents(events, container) {
       <div class="flex items-center gap-2 mb-1">
         <i class="fa-solid ${icon}"></i>
         <span class="font-bold text-stone-700">${esc(ev.action)}</span>
-        <span class="text-stone-400 ml-auto">${esc(time)}</span>
+        <span class="text-stone-600 ml-auto">${esc(time)}</span>
       </div>
-      ${metaStr ? `<div class="text-stone-500 font-mono truncate">${esc(metaStr)}</div>` : ""}
+      ${metaStr ? `<div class="text-stone-600 font-mono truncate">${esc(metaStr)}</div>` : ""}
     </div>`;
   }).join("");
   container.innerHTML = html;
@@ -2595,7 +2595,7 @@ async function loadSchema() {
   const el = $("er-diagram");
   try {
     const r = await api("/data/schema");
-    if (!r.ok) { el.innerHTML = '<p class="text-xs text-stone-500">Error al cargar esquema.</p>'; return; }
+    if (!r.ok) { el.innerHTML = '<p class="text-xs text-stone-600">Error al cargar esquema.</p>'; return; }
     const d = await r.json();
     const tables = d.tables || {};
     const shortType = (t) => {
@@ -2627,34 +2627,34 @@ async function loadSchema() {
 }
 async function loadTableData(table) {
   $("data-view-title").innerText = `Tabla: ${table}`;
-  $("data-view-content").innerHTML = '<p class="text-xs text-stone-500">Cargando...</p>';
+  $("data-view-content").innerHTML = '<p class="text-xs text-stone-600">Cargando...</p>';
   try {
     const r = await api(`/data/${table}`);
     if (!r.ok) { $("data-view-content").innerHTML = '<p class="text-xs text-red-500">Error al cargar. Verifica credenciales.</p>'; return; }
     const d = await r.json();
     const rows = d.rows || [];
     $("data-view-count").innerText = `${rows.length} registros`;
-    if (!rows.length) { $("data-view-content").innerHTML = '<p class="text-xs text-stone-500">Sin registros.</p>'; return; }
+    if (!rows.length) { $("data-view-content").innerHTML = '<p class="text-xs text-stone-600">Sin registros.</p>'; return; }
     const cols = Object.keys(rows[0]);
     const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     $("data-view-content").innerHTML = html;
   } catch (e) { $("data-view-content").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e)}</p>`; }
 }
 function formatCell(v) {
-  if (v === null || v === undefined) return '<span class="text-stone-400">NULL</span>';
+  if (v === null || v === undefined) return '<span class="text-stone-600">NULL</span>';
   if (typeof v === "object") return `<code class="text-[9px] bg-stone-100 px-1 rounded">${esc(JSON.stringify(v).slice(0, 80))}</code>`;
   return esc(String(v).slice(0, 100));
 }
 $("btn-run-query").addEventListener("click", async () => {
   const sql = $("sql-query").value.trim();
   if (!sql) return notify("Falta la consulta", "Escribe una consulta SQL.");
-  $("query-result").innerHTML = '<p class="text-xs text-stone-500">Ejecutando...</p>';
+  $("query-result").innerHTML = '<p class="text-xs text-stone-600">Ejecutando...</p>';
   try {
     const r = await api("/data/query", { method: "POST", body: JSON.stringify({ sql }) });
     if (!r.ok) { const e = await r.json().catch(() => ({})); $("query-result").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e.detail || r.status)}</p>`; return; }
     const d = await r.json();
     const rows = d.rows || [];
-    if (!rows.length) { $("query-result").innerHTML = '<p class="text-xs text-stone-500">Sin registros.</p>'; return; }
+    if (!rows.length) { $("query-result").innerHTML = '<p class="text-xs text-stone-600">Sin registros.</p>'; return; }
     const cols = Object.keys(rows[0]);
     const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     $("query-result").innerHTML = html;
