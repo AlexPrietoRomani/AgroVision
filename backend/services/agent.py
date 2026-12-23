@@ -4,11 +4,12 @@ Fecha de modificación: 03/06/2026
 Autor: Equipo AgroVisión
 
 Descripción:
-Orquestador del agente conversacional (RAG con function calling) sobre Groq.
+Orquestador del agente conversacional (RAG con function calling) sobre un proveedor de LLM
+compatible con OpenAI (Groq, Google, OpenRouter o un endpoint propio).
 Construye la conversación (sistema + memoria + turno), deja que el modelo decida qué
 herramienta tipada invocar, ejecuta las herramientas reales (NDVI/clima/densidad) y
 devuelve la respuesta final con la traza de herramientas usadas. Persiste los turnos
-(user/assistant) en `chat_messages`. Usa la API OpenAI-compatible de Groq vía httpx
+(user/assistant) en `chat_messages`. Usa su API vía httpx
 (async) — sin SDK extra.
 
 Acciones Principales:
@@ -16,18 +17,18 @@ Acciones Principales:
 
 Estructura Interna:
     - `_system_prompt`: instrucciones + parcelas disponibles.
-    - `_groq_chat`: llamada HTTP a Groq (con/sin herramientas).
+    - `_llm_chat`: llamada HTTP al proveedor (con/sin herramientas).
     - `run_agent`: bucle de orquestación.
 
 Entradas / Dependencias:
     - `httpx`; `backend.services.tools`, `backend.db.repositories`.
 
 Salidas / Efectos:
-    - Lecturas/escrituras en `chat_messages`; llamadas a Groq y a las herramientas.
+    - Lecturas/escrituras en `chat_messages`; llamadas al proveedor y a las herramientas.
 
 Ejemplo de Integración:
     from backend.services.agent import run_agent
-    out = await run_agent(session, "¿cómo va el NDVI de Lote A?", "sess-1", keys, ["Lote A"])
+    out = await run_agent(session, "¿cómo va el NDVI de Lote A?", "sess-1", llm, ["Lote A"])
 """
 
 from __future__ import annotations
@@ -39,11 +40,10 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.config import get_settings
+from backend.config import LLMConfig
 from backend.db import repositories as repo
 from backend.services.tools import TOOL_DISPATCH, TOOLS_SCHEMA
 
-_GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _MAX_TOOL_ROUNDS = 4
 _MAX_HISTORY = 20
 _MAX_ARTIFACTS = 5
@@ -71,6 +71,8 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
         "Si piden ver, graficar, comparar o tabular, usa las herramientas mostrar_*, "
         "comparar_parcelas o resumen_parcela: el usuario ya ve el resultado, así que no "
         "repitas la tabla ni listes sus valores; coméntalo en pocas frases. "
+        "No des promedios, totales ni otros estadísticos que la herramienta no haya "
+        "devuelto: no los calcules ni los estimes. "
         "No inventes dosis, productos ni diagnósticos: sin datos que los respalden no los "
         "propongas. Distingue los datos de las causas posibles, que presentas solo como "
         "hipótesis a confirmar en campo."
@@ -84,39 +86,78 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
     return prompt
 
 
-async def _groq_chat(api_key: str, messages: list[dict], use_tools: bool) -> dict:
-    """Llama a Groq (con herramientas si `use_tools`) y devuelve el mensaje del asistente.
+def _tool_use_failed(response: httpx.Response) -> bool:
+    """El proveedor descartó la respuesta del modelo por argumentos fuera del esquema."""
+    return response.status_code == 400 and "tool_use_failed" in response.text
+
+
+def _provider_error(name: str, status: object, retry: str | None = None) -> HTTPException:
+    """Traduce el fallo del proveedor a un error propio, sin repetir su mensaje."""
+    if status in (401, 403):
+        return HTTPException(401, f"{name} rechazó la llave. Revísala en Credenciales.")
+    if status == 402:
+        return HTTPException(
+            402,
+            f"{name}: saldo o créditos insuficientes. Recarga créditos o elige otro modelo.",
+        )
+    if status == 429:
+        return HTTPException(
+            429,
+            f"Se alcanzó el límite de uso de {name}. Espera un momento y reintenta.",
+            headers={"Retry-After": retry} if retry else None,
+        )
+    if status == 404:
+        return HTTPException(502, f"{name} no encontró el modelo. Revisa el modelo elegido.")
+    detail = f" ({status})" if isinstance(status, int) else ""
+    return HTTPException(502, f"{name} respondió con un error{detail}.")
+
+
+async def _llm_chat(llm: LLMConfig, messages: list[dict], use_tools: bool) -> dict:
+    """Llama al proveedor (con herramientas si `use_tools`) y devuelve el mensaje del asistente.
 
     Raises:
-        HTTPException: 401 o 429 como los da Groq; 502 ante cualquier otro fallo.
+        HTTPException: 401, 402 o 429 según el proveedor; 502 ante cualquier otro fallo.
     """
-    model = get_settings().groq_model
-    payload: dict = {"model": model, "messages": messages, "temperature": 0.2}
+    payload: dict = {"model": llm.model, "messages": messages, "temperature": 0.2}
     if use_tools:
         payload["tools"] = TOOLS_SCHEMA
         payload["tool_choice"] = "auto"
     # `from None`: la causa original puede contener la llave.
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.post(
-                _GROQ_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload, timeout=60
-            )
-        response.raise_for_status()
-        return response.json()["choices"][0]["message"]
-    except httpx.HTTPStatusError as error:
-        status = error.response.status_code
-        if status == 401:
-            raise HTTPException(401, "Groq rechazó la llave. Revísala en Credenciales.") from None
-        if status == 429:
-            retry = error.response.headers.get("Retry-After")
+            # El proveedor puede rechazar la llamada que generó el modelo: un solo reintento.
+            for _ in range(2):
+                response = await client.post(
+                    f"{llm.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {llm.key}"},
+                    json=payload,
+                    timeout=60,
+                )
+                if not _tool_use_failed(response):
+                    break
+        if _tool_use_failed(response):
             raise HTTPException(
-                429,
-                "Se alcanzó el límite de uso de Groq. Espera un momento y reintenta.",
-                headers={"Retry-After": retry} if retry else None,
-            ) from None
-        raise HTTPException(502, f"Groq respondió con un error ({status}).") from None
-    except (httpx.HTTPError, ValueError, LookupError, TypeError):
-        raise HTTPException(502, "No se pudo obtener respuesta de Groq.") from None
+                502,
+                f"{llm.name} no logró generar una llamada válida a las herramientas. "
+                "Reformula la pregunta.",
+            )
+        status = response.status_code
+        # Google responde 400 (no 401) ante una llave inválida.
+        if status == 400 and any(
+            m in response.text for m in ("API key not valid", "API_KEY_INVALID")
+        ):
+            status = 401
+        if not response.is_success:
+            raise _provider_error(llm.name, status, response.headers.get("Retry-After"))
+        data = response.json()
+        # Algunos proveedores responden 200 con el error dentro del cuerpo.
+        error = data.get("error") or data["choices"][0].get("error")
+        if error:
+            code = error.get("code") if isinstance(error, dict) else None
+            raise _provider_error(llm.name, code)
+        return data["choices"][0]["message"]
+    except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError):
+        raise HTTPException(502, f"No se pudo obtener respuesta de {llm.name}.") from None
 
 
 def _parse_args(name: str, raw: str) -> dict:
@@ -189,7 +230,7 @@ async def run_agent(
     session: AsyncSession,
     message: str,
     session_id: str,
-    api_key: str,
+    llm: LLMConfig,
     field_names: list[str],
     field_id: str | None = None,
     field_name: str | None = None,
@@ -202,7 +243,7 @@ async def run_agent(
         session (AsyncSession): Sesión de BD.
         message (str): Mensaje del usuario.
         session_id (str): Hilo conversacional.
-        api_key (str): Llave de Groq (efímera).
+        llm (LLMConfig): Proveedor, llave (efímera) y modelo.
         field_names (list[str]): Parcelas disponibles (para el prompt de sistema).
         field_id (str, opcional): ID de la parcela para asociar los mensajes. Por defecto None.
         field_name (str, opcional): Nombre de la parcela para acotar el prompt. Por defecto None.
@@ -220,7 +261,7 @@ async def run_agent(
     tool_logs: list[dict] = []
     artifacts: list[dict] = []
     for _ in range(_MAX_TOOL_ROUNDS):
-        choice = await _groq_chat(api_key, messages, use_tools=True)
+        choice = await _llm_chat(llm, messages, use_tools=True)
         tool_calls = choice.get("tool_calls")
         if not tool_calls:
             reply = choice.get("content") or ""
@@ -244,7 +285,7 @@ async def run_agent(
 
     else:
         # Si se agotaron las rondas de herramientas, pide una respuesta final sin tools.
-        final = await _groq_chat(api_key, messages, use_tools=False)
+        final = await _llm_chat(llm, messages, use_tools=False)
         reply = final.get("content") or "(sin respuesta)"
 
     await repo.save_chat_message(

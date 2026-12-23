@@ -17,7 +17,8 @@ Estructura Interna:
 
 Entradas / Dependencias:
     - Variables de entorno: APP_ENV, MODEL_PATH, MODEL_VERSION, MODEL_ARCHITECTURE,
-      ALLOWED_ORIGINS, COUNTING_ENABLED, MAX_UPLOAD_MB, CONFIDENCE_THRESHOLD, GROQ_MODEL.
+      ALLOWED_ORIGINS, COUNTING_ENABLED, MAX_UPLOAD_MB, CONFIDENCE_THRESHOLD, GROQ_MODEL,
+      LLM_BASE_URL.
 
 Salidas / Efectos:
     - No genera efectos secundarios; únicamente lee variables de entorno.
@@ -32,6 +33,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import NamedTuple
 
 from dotenv import load_dotenv
 
@@ -44,6 +46,27 @@ DEFAULT_MODEL_VERSION: str = "2.0.0"
 DEFAULT_MODEL_ARCHITECTURE: str = "yolo26n"
 DEFAULT_MODEL_BACKEND: str = "mock"  # mock (datos falsos para probar) | onnx (modelo real)
 DEFAULT_GROQ_MODEL: str = "openai/gpt-oss-120b"
+
+# Proveedores de LLM (API compatible con OpenAI): id -> (nombre, URL base, modelo por defecto).
+LLM_PROVIDERS: dict[str, tuple[str, str, str]] = {
+    "groq": ("Groq", "https://api.groq.com/openai/v1", DEFAULT_GROQ_MODEL),
+    "google": (
+        "Google",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-helium",
+    ),
+    "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "google/gemma-4-31b-it:free"),
+}
+
+
+class LLMConfig(NamedTuple):
+    """Proveedor, endpoint, llave y modelo resueltos para un turno de chat."""
+
+    provider: str
+    name: str
+    base_url: str
+    key: str
+    model: str
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -78,6 +101,7 @@ class Settings:
     max_upload_mb: int
     confidence_threshold: float
     groq_model: str
+    llm_base_url: str | None
 
 
 @lru_cache
@@ -105,4 +129,5 @@ def get_settings() -> Settings:
             os.getenv("CONFIDENCE_THRESHOLD", str(DEFAULT_CONFIDENCE_THRESHOLD))
         ),
         groq_model=os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL,
+        llm_base_url=os.getenv("LLM_BASE_URL") or None,
     )

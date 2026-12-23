@@ -14,6 +14,8 @@ parcelas, variables y fechas: los valores salen siempre de la BD o de Open-Meteo
 Alineación de series: los índices tienen un punto por pasada del satélite y el clima es
 mensual (fechado el día 1). El eje `x` es la unión ordenada de las fechas y cada serie
 vale `null` donde no tiene dato propio; no se interpola ni se repite el valor mensual.
+Cuando hay clima, el rango se amplía a meses completos; si incluye el mes en curso, se
+declara que ese mes está incompleto.
 
 Acciones Principales:
     - Define `TOOLS_SCHEMA` (JSON-Schema) y `TOOL_DISPATCH` (name -> coroutine).
@@ -86,7 +88,8 @@ def _describe_trend(field_name: str, series: list[dict], index_label: str = "NDV
     trend = "estable" if abs(delta) < 0.02 else ("descenso" if delta < 0 else "incremento")
     return (
         f"{index_label} de '{field_name}': {trend} de {delta:+.2f} entre {str(first['date'])[:10]} "
-        f"({first['mean_value']:.2f}) y {str(last['date'])[:10]} ({last['mean_value']:.2f}). "
+        f"({first['mean_value']:.2f}) y {str(last['date'])[:10]} ({last['mean_value']:.2f}), "
+        f"media {sum(p['mean_value'] for p in valid) / len(valid):.3f}. "
         f"Observaciones: {len(valid)}."
     )
 
@@ -117,10 +120,7 @@ async def get_weather_context(
     field = await repo.get_field_by_name(session, field_name)
     if field is None:
         return f"No encontré la parcela '{field_name}'."
-    if not start_date or not end_date:
-        end = dt.date.today()
-        start = end - relativedelta(months=12)
-        start_date, end_date = start.isoformat(), end.isoformat()
+    start_date, end_date, partial = _full_months(*_window(start_date, end_date))
     series = await weather.weather_series(session, field.id, start_date, end_date)
     if not series:
         return f"Sin datos climáticos para '{field_name}' en el rango."
@@ -128,7 +128,7 @@ async def get_weather_context(
     temps = [p["temp_mean_c"] for p in series if p["temp_mean_c"] is not None]
     avg_temp = round(sum(temps) / len(temps), 1) if temps else None
     return (
-        f"Clima de '{field_name}' ({start_date} a {end_date}): precipitación acumulada "
+        f"Clima de '{field_name}' ({start_date} a {end_date}){partial}: precipitación acumulada "
         f"{total_precip} mm, temperatura media {avg_temp} °C sobre {len(series)} meses."
     )
 
@@ -150,6 +150,24 @@ def _window(start: str | None, end: str | None) -> tuple[str, str]:
     today = dt.date.today()
     last = min(dt.date.fromisoformat(end), today) if end else today
     return start or (last - relativedelta(months=12)).isoformat(), last.isoformat()
+
+
+def _full_months(start: str, end: str) -> tuple[str, str, str]:
+    """Amplía el rango a meses completos (el clima es mensual) y declara el mes en curso."""
+    today = dt.date.today()
+    month_end = dt.date.fromisoformat(end) + relativedelta(day=31)
+    last = min(month_end, today)
+    partial = f" (clima de {last:%Y-%m} parcial, hasta {last})" if month_end >= today else ""
+    return f"{start[:7]}-01", last.isoformat(), partial
+
+
+def _range(start: str | None, end: str | None, variables: list[str]) -> tuple[str, str, str]:
+    """(inicio, fin, rango para el título) según las variables pedidas."""
+    first, last = _window(start, end)
+    partial = ""
+    if any(v not in VALID_SATELLITE_INDICES for v in variables):
+        first, last, partial = _full_months(first, last)
+    return first, last, f"{first} a {last}{partial}"
 
 
 async def _find_fields(session: AsyncSession, names: list[str]) -> list | str:
@@ -189,9 +207,11 @@ def _stats(label: str, points: list[tuple[str, float]]) -> str:
     if not points:
         return f"{label}: sin datos."
     values = [value for _, value in points]
+    mean = sum(values) / len(values)
     return (
         f"{label}: {len(points)} datos, {points[0][1]:.2f} ({points[0][0]}) a "
-        f"{points[-1][1]:.2f} ({points[-1][0]}), mín {min(values):.2f}, máx {max(values):.2f}."
+        f"{points[-1][1]:.2f} ({points[-1][0]}), media {mean:.3f}, "
+        f"mín {min(values):.2f}, máx {max(values):.2f}."
     )
 
 
@@ -235,10 +255,11 @@ async def mostrar_grafica(
     if isinstance(fields, str):
         return fields
     variables = list(dict.fromkeys(variables))
-    start, end = _window(start_date, end_date)
+    start, end, period = _range(start_date, end_date, variables)
     data = await _field_data(session, fields[0].id, variables, start, end)
+    labels = ", ".join(_VARIABLES[v][0] for v in variables)
     return _chart(
-        f"{fields[0].name}, {start} a {end}",
+        f"{labels} de {fields[0].name}, {period}",
         [_series_spec(_VARIABLES[v][0], v, data[v]) for v in variables],
     )
 
@@ -254,12 +275,12 @@ async def comparar_parcelas(
     fields = await _find_fields(session, field_names)
     if isinstance(fields, str):
         return fields
-    start, end = _window(start_date, end_date)
+    start, end, period = _range(start_date, end_date, [variable])
     series = []
     for field in fields:
         data = await _field_data(session, field.id, [variable], start, end)
         series.append(_series_spec(field.name, variable, data[variable]))
-    return _chart(f"{_VARIABLES[variable][0]} por parcela, {start} a {end}", series)
+    return _chart(f"{_VARIABLES[variable][0]} por parcela, {period}", series)
 
 
 async def mostrar_tabla(
@@ -274,22 +295,26 @@ async def mostrar_tabla(
     if isinstance(fields, str):
         return fields
     variables = list(dict.fromkeys(variables))
-    start, end = _window(start_date, end_date)
+    start, end, period = _range(start_date, end_date, variables)
     rows: list[list] = []
-    stats: list[str] = []
     for field in fields:
         data = await _field_data(session, field.id, variables, start, end)
         for day in sorted({day for points in data.values() for day in points}):
             rows.append([field.name, day, *(data[v].get(day) for v in variables)])
-        stats += [
-            _stats(f"{field.name} {_VARIABLES[v][0]}", sorted(data[v].items())) for v in variables
-        ]
     if not rows:
         return "Sin datos para la tabla en ese rango."
-    title = f"Datos de {', '.join(f.name for f in fields)}, {start} a {end}"
+    title = f"Datos de {', '.join(f.name for f in fields)}, {period}"
     if len(rows) > _MAX_ROWS:
         title += f" (últimas {_MAX_ROWS} de {len(rows)} filas)"
         rows = sorted(sorted(rows, key=lambda r: r[1])[-_MAX_ROWS:], key=lambda r: r[:2])
+    stats = [
+        _stats(
+            f"{field.name} {_VARIABLES[v][0]}",
+            [(r[1], r[i]) for r in rows if r[0] == field.name and r[i] is not None],
+        )
+        for field in fields
+        for i, v in enumerate(variables, start=2)
+    ]
     columns = ["Parcela", "Fecha"] + [
         f"{label} ({unit})" if unit else label for label, unit in map(_VARIABLES.get, variables)
     ]

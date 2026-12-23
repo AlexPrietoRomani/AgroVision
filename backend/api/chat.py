@@ -6,8 +6,8 @@ Autor: Equipo AgroVisión
 Descripción:
 Router del Asistente Agéntico (RAG). `POST /api/chat` recibe un turno del usuario, lo
 procesa con el agente (function calling sobre las parcelas) y devuelve la respuesta más
-la traza de herramientas usadas. La memoria vive en `chat_messages`. La llave de Groq es
-efímera (cabecera `X-User-Groq-Key` o `DEV_GROQ_API_KEY` en local).
+la traza de herramientas usadas. La memoria vive en `chat_messages`. La llave del proveedor
+de LLM es efímera (cabeceras `X-User-LLM-*`; ver `resolve_llm`).
 
 Nota: versión **no-streaming** (request/response). El streaming SSE queda como mejora
 futura; la respuesta sincrónica encaja bien con la UI Shiny.
@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import UserKeys, get_db, get_user_keys
+from backend.api.deps import UserKeys, get_db, get_user_keys, resolve_llm
 from backend.db import repositories as repo
 from backend.services import agent
 
@@ -64,10 +64,7 @@ async def chat(
     Returns:
         dict: {reply, tool_logs, session_id, artifacts}.
     """
-    if not keys.groq:
-        raise HTTPException(
-            status_code=400, detail="Falta la llave de Groq (pestaña Credenciales)."
-        )
+    llm = resolve_llm(keys)
     field_names = [row.name for row in await repo.list_fields(session)]
 
     field_name = None
@@ -80,7 +77,7 @@ async def chat(
         session,
         body.message,
         body.session_id,
-        keys.groq,
+        llm,
         field_names,
         field_id=body.field_id,
         field_name=field_name,

@@ -175,3 +175,23 @@ def test_solo_los_ultimos_20_mensajes(groq: SimpleNamespace, client: TestClient)
     messages = groq.payloads[0]["messages"]
     assert messages[0]["role"] == "system"
     assert [m["content"] for m in messages[1:]] == [str(i) for i in range(10, 30)]
+
+
+_TOOL_USE_FAILED = httpx.Response(400, json={"error": {"code": "tool_use_failed"}})
+
+
+def test_tool_use_failed_se_reintenta_una_vez(groq: SimpleNamespace, client: TestClient) -> None:
+    groq.responses = [_TOOL_USE_FAILED]
+    r = client.post("/api/chat", json=BODY, headers=HEADERS)
+    assert r.status_code == 200 and r.json()["reply"] == "listo"
+    assert len(groq.payloads) == 2 and groq.payloads[0] == groq.payloads[1]
+
+
+def test_tool_use_failed_persistente_da_error_claro(
+    groq: SimpleNamespace, client: TestClient
+) -> None:
+    groq.responses = [_TOOL_USE_FAILED, _TOOL_USE_FAILED]
+    r = client.post("/api/chat", json=BODY, headers=HEADERS)
+    assert r.status_code == 502
+    assert "herramienta" in r.json()["detail"] and "Reformula" in r.json()["detail"]
+    assert len(groq.payloads) == 2

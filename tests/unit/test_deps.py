@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.api.deps import get_user_keys
+from backend.api.deps import get_user_keys, resolve_llm
 
 
 def test_get_user_keys_fallback_a_entorno(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -32,7 +32,7 @@ def test_get_user_keys_fallback_a_entorno(monkeypatch: pytest.MonkeyPatch) -> No
     )
     assert keys.copernicus_id == "env-id"
     assert keys.copernicus_secret == "env-secret"
-    assert keys.groq == "env-groq"
+    assert resolve_llm(keys).key == "env-groq"
 
 
 def test_get_user_keys_cabecera_tiene_prioridad(monkeypatch: pytest.MonkeyPatch) -> None:

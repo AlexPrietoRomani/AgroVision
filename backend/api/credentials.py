@@ -27,7 +27,7 @@ import os
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import text
 
-from backend.api.deps import UserKeys, _is_placeholder, get_user_keys
+from backend.api.deps import UserKeys, _is_placeholder, get_user_keys, resolve_llm
 from backend.config import get_settings
 from backend.db.session import ensure_schema_initialized, get_engine
 
@@ -59,14 +59,19 @@ async def credentials_status(keys: UserKeys = Depends(get_user_keys)) -> dict:  
         except Exception:
             schema_ready = False
 
+    try:
+        provider = resolve_llm(keys).provider
+    except HTTPException:  # sin llave o cabeceras inválidas: aquí solo se informa
+        provider = None
+
     return {
         "env": settings.app_env,
-        "groq": bool(keys.groq),
+        "llm": provider is not None,
+        "llm_provider": provider,
+        "groq": provider == "groq",
         "copernicus": bool(keys.copernicus_id and keys.copernicus_secret),
         "supabase": bool(
-            keys.database_url
-            or (keys.supabase_url and keys.supabase_key)
-            or (is_dev and dsn_valid)
+            keys.database_url or (keys.supabase_url and keys.supabase_key) or (is_dev and dsn_valid)
         ),
         "supabase_url": keys.supabase_url or (os.getenv("SUPABASE_URL") if is_dev else None),
         "dsn_valid": dsn_valid,

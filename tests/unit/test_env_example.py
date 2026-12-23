@@ -60,6 +60,10 @@ ENV_EXPECTED: dict[str, str] = {
     # Groq
     "DEV_GROQ_API_KEY": "gsk_... (clave Groq)",
     "GROQ_MODEL": "openai/gpt-oss-120b",
+    "LLM_PROVIDER": "groq | google | openrouter",
+    "LLM_API_KEY": "",
+    "LLM_MODEL": "",
+    "LLM_BASE_URL": "",
     # Copernicus
     "DEV_COPERNICUS_CLIENT_ID": "ID OAuth en dataspace.copernicus.eu",
     "DEV_COPERNICUS_CLIENT_SECRET": "Secret OAuth en dataspace.copernicus.eu",

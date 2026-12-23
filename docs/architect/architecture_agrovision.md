@@ -33,7 +33,7 @@ flowchart TB
         SB[("Supabase<br/>─────────────<br/>PostgreSQL+PostGIS<br/>Storage · PGMQ (standby)")]
         COP["Copernicus CDSE<br/>─────────────<br/>Sentinel-2 L2A<br/>(Statistical + Process API)"]
         NASA["Open-Meteo<br/>─────────────<br/>Agroclima histórico<br/>(sin llave)"]
-        GROQ["Groq<br/>─────────────<br/>gpt-oss-120b<br/>(LLM, function calling)"]
+        GROQ["Proveedor de LLM<br/>─────────────<br/>Groq · Google · OpenRouter<br/>(LLM, function calling)"]
     end
 
     U1 -->|"Analiza lotes, consulta, explora"| APP
@@ -45,7 +45,7 @@ flowchart TB
 ```
 
 **Decisiones arquitectónicas clave (Nivel Macro):**
-- **Open-source, costo cero:** todo el stack vive en capa gratuita (Hugging Face Spaces + Supabase + Groq + Copernicus + Open-Meteo).
+- **Open-source, costo cero:** todo el stack vive en capa gratuita (Hugging Face Spaces + Supabase + Groq/Google/OpenRouter + Copernicus + Open-Meteo).
 - **BYOK con cero persistencia:** las llaves del usuario se inyectan por sesión y se descartan; nunca se almacenan.
 - **Servicio único (gateway):** un solo FastAPI sirve la UI Astro estática en `/` y la API en `/api` (mismo origen).
 - **Procesamiento asíncrono nativo de Postgres:** colas PGMQ embebidas en Supabase (standby, con el Conteo).
@@ -114,14 +114,14 @@ flowchart LR
 - **Endpoints:** `POST /api/count` · `GET /api/count/{id}` (responden 503 en standby)
 
 #### 2.2.5 Asistente Agéntico (RAG)
-- **Rol:** Chat conversacional con Groq (`GROQ_MODEL`, por defecto `openai/gpt-oss-120b`) y 8 herramientas tipadas de consulta y visualización (§3.5)
+- **Rol:** Chat conversacional con un proveedor de LLM a elección (§3.5) y 8 herramientas tipadas de consulta y visualización (§3.5)
 - **Endpoints:** `POST /api/chat` · `GET /api/chat/history/{session_id}`
 - **UI:** Historial de chat con tool_logs y artefactos (gráfica, tabla, mapa), input + botón enviar
 - **Backend:** `services/agent.py` (orquestación tool-calling) + `services/tools.py` (herramientas)
 - **Datos:** `chat_messages` (memoria conversacional y artefactos)
 
 #### 2.2.6 Credenciales
-- **Rol:** Capturar llaves BYOK del usuario (Groq, Copernicus, Supabase) y nunca persistirlas
+- **Rol:** Capturar llaves BYOK del usuario (proveedor de LLM, Copernicus, Supabase) y nunca persistirlas
 - **Endpoints:** `GET /api/credentials/status`
 - **UI:** Formularios `input[type=password]`, botón "Usar en esta sesión"
 - **Backend:** `api/deps.py` — extrae cabeceras `X-User-*` por request; en desarrollo fallback a `DEV_*` env vars
@@ -223,9 +223,9 @@ PATCH /api/fields/{id} {selected_indices: ["ndvi","ndwi","ndre"]}
 ### 3.5 Agente RAG Acotado a Parcela (Function Calling)
 
 ```
-POST /api/chat → history + message + field_id/field_name + TOOLS_SCHEMA → Groq (GROQ_MODEL)
+POST /api/chat → history + message + field_id/field_name + TOOLS_SCHEMA → proveedor de LLM
                                                                             ↓
-                                                                   ¿tool_calls? ─sí→ ejecutar herramienta → resultado → Groq
+                                                                   ¿tool_calls? ─sí→ ejecutar herramienta → resultado → proveedor
                                                                             | no
                                                                             ↓
                                                                    reply + tool_logs + artifacts → chat_messages
@@ -256,10 +256,26 @@ Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Lo
 ```
 
 - **Alineación:** los índices tienen un punto por pasada y el clima es mensual (fechado el día 1). `x` es la unión ordenada de fechas y cada serie vale `null` donde no tiene dato; no se interpola. La UI debe unir los huecos (`spanGaps`).
-- **Rango:** 12 meses por defecto en las visualizaciones; el fin nunca pasa de hoy.
+- **Rango:** 12 meses por defecto; el fin nunca pasa de hoy. Con variables de clima (y en `get_weather_context`) se amplía a meses completos y el mes en curso se declara parcial en el título o resumen. La caché horaria se vuelve a descargar si le falta el principio o el final del rango.
+- **Estadísticos:** los resúmenes incluyen la media; el prompt prohíbe dar estadísticos que la herramienta no devolvió. Un `tool_use_failed` del proveedor se reintenta una vez.
 - **Topes:** 5 artefactos por respuesta, 400 puntos por serie, 6 series por gráfica, 100 filas por tabla. Los recortes conservan lo más reciente y se declaran en el título.
 - **Cuota:** al modelo le llega un resumen corto; los artefactos del historial no se le reenvían.
 - **Prudencia:** el prompt incluye la fecha de hoy y prohíbe proponer dosis, productos o diagnósticos sin datos; las causas se presentan como hipótesis. Es una instrucción al modelo, no un filtro.
+
+**Proveedores de LLM** (tabla `LLM_PROVIDERS` en `backend/config.py`; todos se llaman con un único cliente `httpx` a `<URL base>/chat/completions` con `Authorization: Bearer`):
+
+| Proveedor | URL base | Modelo por defecto | Nivel gratuito |
+| :--- | :--- | :--- | :--- |
+| `groq` | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` (o `GROQ_MODEL`) | Con límites por minuto y día |
+| `google` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-helium` | Usa el contenido para mejorar sus productos |
+| `openrouter` | `https://openrouter.ai/api/v1` | `google/gemma-4-31b-it:free` | `:free`: 20 peticiones/min y 50/día (1000/día con 10 créditos comprados) |
+
+- **Cabeceras:** `X-User-LLM-Provider`, `X-User-LLM-Key`, `X-User-LLM-Model` (opcional). `X-User-Groq-Key` equivale a `provider=groq`; si llegan las nuevas, mandan. Llave sin proveedor, proveedor desconocido o modelo mal formado → 422; sin llave → 400.
+- **Sin SSRF:** el usuario nunca envía una URL. Solo el operador puede fijar `LLM_BASE_URL` (endpoint compatible con OpenAI): entonces **todas** las peticiones van allí, con la llave que envíe el usuario (en desarrollo, la del entorno) y el modelo del usuario o `LLM_MODEL`.
+- **Desarrollo:** sin llave en cabeceras se usa `LLM_PROVIDER` + `LLM_API_KEY` + `LLM_MODEL` y después `DEV_GROQ_API_KEY`, sin enviar la llave de un proveedor a otro. En producción no hay fallback de llaves.
+- **`tool_calls`** se reenvía intacto (Gemini exige recibir su firma de razonamiento).
+- **Errores:** llevan el nombre del proveedor y nunca la llave ni su mensaje original: 401, 402 (saldo), 429 (con `Retry-After`) y 502; un 200 con `error` en el cuerpo se trata como error.
+- **Estado:** `GET /api/credentials/status` devuelve `llm`, `llm_provider` y, por compatibilidad, `groq`.
 
 **Detalles de acotamiento:**
 - Al interactuar con el chat, la UI incluye el `field_id` y `field_name` de la parcela seleccionada.
@@ -397,7 +413,7 @@ sequenceDiagram
     actor U as Agrónomo
     participant C as UI
     participant G as Gateway
-    participant Groq as Groq API
+    participant Groq as Proveedor LLM
     participant DB as Supabase
 
     U->>C: Escribe consulta
