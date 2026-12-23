@@ -42,7 +42,7 @@
 - [ ] T12.3.2 — UI de credenciales: selector de proveedor, llave, modelo opcional y enlace para obtener la llave.
 - [ ] T12.3.3 — Aviso de privacidad por proveedor antes de usarlo.
 - **AC:**
-  - [ ] Modelos por defecto con nivel gratuito y herramientas: `openai/gpt-oss-120b` (Groq), `gemini-helium` (Google) y un modelo `:free` fijo de OpenRouter.
+  - [ ] Modelos por defecto con nivel gratuito y herramientas: `openai/gpt-oss-120b` (Groq), `gemini-3.5-flash-lite` (Google) y `nvidia/nemotron-3.5-lightning:free` (OpenRouter); `gemini-helium` y otros como sugerencias.
   - [ ] El usuario no puede enviar una URL arbitraria (evita SSRF). Un endpoint propio solo se configura en el servidor con `LLM_BASE_URL`.
   - [ ] `tool_calls` se reenvía intacto: Gemini 4 rechaza la petición (400) si falta la firma de razonamiento.
   - [ ] Llave sin proveedor o proveedor desconocido → 422; mensajes de error con el nombre del proveedor correcto y sin la llave.
@@ -53,3 +53,5 @@
 > ⟳ Ajustado en SF11.2 — la prueba en navegador mostró Markdown en crudo, la caja de texto fuera de pantalla y dosis de fertilizante inventadas (T12.1.5, T12.1.6, T12.2.4).
 
 > ⟳ Prueba integrada del coordinador (Groq real, PostGIS desechable, navegador, 2026-12-22): 4 de 4 visualizaciones eligen la herramienta correcta y el asistente ya no inventa dosis. Devuelto a corrección: el historial se pierde al recargar (`sessionId` aleatorio por carga), líneas cortadas por la alineación con clima, eje de fechas no proporcional, primer mes de lluvia parcial sin avisar y promedio inventado por el modelo.
+
+> ⟳ Prueba real de proveedores (2026-12-22), latencia por llamada con herramientas: `gemini-helium` 21–57 s, `gemini-3.5-flash-lite` 1,8 s, `nvidia/nemotron-3.5-lightning:free` ~2 s, `google/gemma-4-31b-it:free` 429 (saturado), `gemini-3.8-flash` 503 (saturado). Por eso cambian los modelos por defecto. Una sola tanda de medidas: puede variar con la demanda.
