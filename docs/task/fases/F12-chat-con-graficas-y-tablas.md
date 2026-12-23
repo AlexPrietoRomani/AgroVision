@@ -34,6 +34,20 @@
 - [ ] T12.2.4 — Markdown básico seguro (negrita, listas, tablas) y caja de texto siempre visible.
 - **AC:** [ ] Historial recargado redibuja los artefactos · [ ] datos escapados con `esc()` · [ ] tipo desconocido no rompe el chat.
 
+### [ ] SF12.3 — Proveedor de LLM a elección (tras SF12.1)
+
+> **🧠 Explicación:** Groq, Google y OpenRouter exponen el mismo formato de chat de OpenAI. Basta una tabla de proveedores (URL, modelo por defecto) y un solo cliente; no hacen falta SDKs.
+
+- [ ] T12.3.1 — Backend: proveedores `groq`, `google` y `openrouter`; cabeceras `X-User-LLM-Provider`, `X-User-LLM-Key` y `X-User-LLM-Model`, con `X-User-Groq-Key` aún válida.
+- [ ] T12.3.2 — UI de credenciales: selector de proveedor, llave, modelo opcional y enlace para obtener la llave.
+- [ ] T12.3.3 — Aviso de privacidad por proveedor antes de usarlo.
+- **AC:**
+  - [ ] Modelos por defecto con nivel gratuito y herramientas: `openai/gpt-oss-120b` (Groq), `gemini-helium` (Google) y un modelo `:free` fijo de OpenRouter.
+  - [ ] El usuario no puede enviar una URL arbitraria (evita SSRF). Un endpoint propio solo se configura en el servidor con `LLM_BASE_URL`.
+  - [ ] `tool_calls` se reenvía intacto: Gemini 4 rechaza la petición (400) si falta la firma de razonamiento.
+  - [ ] Llave sin proveedor o proveedor desconocido → 422; mensajes de error con el nombre del proveedor correcto y sin la llave.
+  - [ ] Una gráfica pedida por chat funciona con cada proveedor (prueba real, requiere llaves del usuario).
+
 > Streaming: fuera de alcance salvo que la espera medida lo justifique.
 
 > ⟳ Ajustado en SF11.2 — la prueba en navegador mostró Markdown en crudo, la caja de texto fuera de pantalla y dosis de fertilizante inventadas (T12.1.5, T12.1.6, T12.2.4).
