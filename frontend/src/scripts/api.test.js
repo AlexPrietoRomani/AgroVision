@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { normalizeApiBase, buildApiUrl, describeNetworkError } from "./api.js";
+import { normalizeApiBase, buildApiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -67,6 +67,15 @@ describe("describeNetworkError", () => {
     assert.ok(msg.includes("https://alexp97-agrovision.hf.space"));
     assert.ok(msg.toLowerCase().includes("space"));
     assert.ok(msg.toLowerCase().includes("cors"));
+  });
+});
+
+describe("BACKEND_RETRY_DELAYS_MS", () => {
+  it("retries up to ~2 minutes with increasing delays capped at 10 s", () => {
+    const totalMs = BACKEND_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
+    assert.ok(totalMs >= 110000 && totalMs <= 140000, `totalMs=${totalMs}`);
+    assert.ok(Math.max(...BACKEND_RETRY_DELAYS_MS) <= 10000);
+    assert.ok(BACKEND_RETRY_DELAYS_MS[0] < BACKEND_RETRY_DELAYS_MS[BACKEND_RETRY_DELAYS_MS.length - 1]);
   });
 });
 

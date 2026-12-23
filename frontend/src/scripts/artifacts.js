@@ -412,7 +412,11 @@ function buildTableHtml(artifact, compact) {
  * Creates a lifecycle-managed artifact renderer for the chat panel.
  * @param {{ getChartCtor: () => any, onShowMap: (fieldIds: string[]) => void, getParcelName: (id: string) => string }} deps
  */
-export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName }) {
+export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName, getExportPrefix }) {
+  const prefixFile = (title, ext) => {
+    const p = typeof getExportPrefix === "function" ? getExportPrefix() : "";
+    return safeFilename(p ? `${p} ${title}` : title, ext);
+  };
   const activeCharts = new Set();
   const dialogCharts = new Set();
 
@@ -480,13 +484,13 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
       csvBtn.type = "button";
       csvBtn.className = btnClass;
       csvBtn.textContent = "Exportar CSV";
-      csvBtn.addEventListener("click", () => downloadCsv(chartToCsv(artifact), safeFilename(artifact.title, "csv")));
+      csvBtn.addEventListener("click", () => downloadCsv(chartToCsv(artifact), prefixFile(artifact.title, "csv")));
 
       const pngBtn = document.createElement("button");
       pngBtn.type = "button";
       pngBtn.className = btnClass;
       pngBtn.textContent = "Exportar PNG";
-      pngBtn.addEventListener("click", () => exportChartPng(canvases, safeFilename(artifact.title, "png")));
+      pngBtn.addEventListener("click", () => exportChartPng(canvases, prefixFile(artifact.title, "png")));
 
       actionsEl.append(csvBtn, pngBtn);
     } else if (artifact.type === "table") {
@@ -495,7 +499,7 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
       csvBtn.type = "button";
       csvBtn.className = btnClass;
       csvBtn.textContent = "Exportar CSV";
-      csvBtn.addEventListener("click", () => downloadCsv(tableToCsv(artifact), safeFilename(artifact.title, "csv")));
+      csvBtn.addEventListener("click", () => downloadCsv(tableToCsv(artifact), prefixFile(artifact.title, "csv")));
       actionsEl.append(csvBtn);
     }
 
@@ -551,10 +555,10 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
     const canvases = [];
     actions.append(
       actionButton("CSV", `Exportar ${artifact.title} a CSV`, () =>
-        downloadCsv(chartToCsv(artifact), safeFilename(artifact.title, "csv")),
+        downloadCsv(chartToCsv(artifact), prefixFile(artifact.title, "csv")),
       ),
       actionButton("PNG", `Exportar ${artifact.title} a PNG`, () =>
-        exportChartPng(canvases, safeFilename(artifact.title, "png")),
+        exportChartPng(canvases, prefixFile(artifact.title, "png")),
       ),
       actionButton("Ampliar", `Ampliar gráfica ${artifact.title}`, () => openDialog(artifact)),
     );
@@ -609,7 +613,7 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
     actions.className = "flex items-center gap-1 shrink-0";
     actions.append(
       actionButton("CSV", `Exportar ${artifact.title} a CSV`, () =>
-        downloadCsv(tableToCsv(artifact), safeFilename(artifact.title, "csv")),
+        downloadCsv(tableToCsv(artifact), prefixFile(artifact.title, "csv")),
       ),
       actionButton("Ampliar", `Ampliar tabla ${artifact.title}`, () => openDialog(artifact)),
     );

@@ -7,7 +7,9 @@ import { renderMarkdown } from "./markdown.js";
 import { createArtifactRenderer } from "./artifacts.js";
 import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
-import { apiUrl, describeNetworkError } from "./api.js";
+import { apiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
+import { createDemoResponder } from "./demo.js";
+import { loadThresholds, saveThresholds, clampThresholds, classifyAlertsState } from "./alerts.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -19,6 +21,16 @@ let chartResumen = null, chartSatelite = null, chartWeather = null, chartAnalysi
 let sessionId = loadOrCreateSessionId(typeof localStorage !== "undefined" ? localStorage : null);
 let backendOk = false;
 let appEnv = "development";
+let isDemoMode = false;
+let demoResponder = null;
+const DEFAULT_TITLE = document.title;
+
+async function apiFetch(path, opts = {}) {
+  if (isDemoMode && demoResponder) {
+    return demoResponder(path, opts);
+  }
+  return fetch(apiUrl(path), opts);
+}
 
 const VALID_INDICES = ["ndvi", "evi", "savi", "ndwi", "ndre"];
 const INDEX_LABELS = { ndvi: "NDVI", evi: "EVI", savi: "SAVI", ndwi: "NDWI", ndre: "NDRE" };
@@ -104,7 +116,7 @@ function updateStatus() {
     dot.className = "relative inline-flex rounded-full h-2 w-2 bg-red-500";
     return;
   }
-  fetch(apiUrl("/credentials/status"), { headers: authHeaders() })
+  apiFetch("/credentials/status", { headers: authHeaders() })
     .then((r) => r.ok ? r.json() : null)
     .then((s) => {
       if (!s) {
@@ -136,8 +148,9 @@ function updateStatus() {
 
 // ===== Telemetría (Fase 9) =====
 function track(action, meta = {}) {
+  if (isDemoMode) return;
   try {
-    fetch(apiUrl("/events"), {
+    apiFetch("/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, meta, session_id: sessionId, ts: new Date().toISOString() }),
@@ -151,7 +164,7 @@ window.addEventListener("unhandledrejection", (e) => track("js_error", { message
 
 async function api(path, opts = {}) {
   try {
-    const res = await fetch(apiUrl(path), {
+    const res = await apiFetch(path, {
       ...opts,
       headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...authHeaders(), ...(opts.headers || {}) },
     });
@@ -257,14 +270,35 @@ function showSection2Chat() {
   loadChatHistory();
 }
 
+function setMobileView(view) {
+  document.body.dataset.mobileView = view;
+  const drawer = $("mobile-modules-drawer");
+  const modBtn = $("btn-mobile-modules");
+  if (drawer) drawer.classList.add("hidden");
+  if (modBtn) modBtn.setAttribute("aria-expanded", "false");
+  if (view === "map" && map) setTimeout(() => map.invalidateSize(), 60);
+  if (view === "chat") loadChatHistory();
+}
+
 function switchTab(id) {
   document.querySelectorAll(".tab-content").forEach((s) => s.classList.remove("active"));
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("nav-btn-active"));
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.remove("nav-btn-active");
+    b.setAttribute("aria-selected", "false");
+  });
   const sec = $(id); if (!sec) return;
   sec.classList.add("active");
 
   // Mantener seleccionada la opción correcta del menú lateral
-  document.querySelector(`.nav-btn[data-tab="${id}"]`)?.classList.add("nav-btn-active");
+  const activeBtn = document.querySelector(`.nav-btn[data-tab="${id}"]`);
+  if (activeBtn) {
+    activeBtn.classList.add("nav-btn-active");
+    activeBtn.setAttribute("aria-selected", "true");
+  }
+
+  if (window.innerWidth < 1024) {
+    setMobileView(id === "tab-resumen" ? "map" : "module");
+  }
 
   if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   track("nav", { tab: id });
@@ -840,8 +874,130 @@ if ($("floating-parcelas-list")) {
 }
 
 // ===== Resumen KPIs y Gráfico NDVI =====
+let alertThresholds = loadThresholds(typeof localStorage !== "undefined" ? localStorage : null);
+
+function syncAlertThresholdInputs() {
+  if ($("alert-drop-pct")) $("alert-drop-pct").value = String(alertThresholds.drop_pct);
+  if ($("alert-frost-c")) $("alert-frost-c").value = String(alertThresholds.frost_c);
+}
+
+function renderAlertsPanel(payload) {
+  const container = $("alerts-content");
+  const countEl = $("alerts-count");
+  if (!container || !countEl) return;
+
+  const alerts = Array.isArray(payload?.alerts) ? payload.alerts : [];
+  const notEvaluated = Array.isArray(payload?.not_evaluated) ? payload.not_evaluated : [];
+  const error = payload?.error || null;
+  const state = classifyAlertsState({ alerts, not_evaluated: notEvaluated, error });
+
+  countEl.textContent = String(alerts.length);
+  countEl.className =
+    alerts.length > 0
+      ? "px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300 text-[11px] font-bold"
+      : "px-2 py-0.5 rounded-full bg-stone-200 text-stone-900 text-[11px] font-bold";
+
+  if (state === "error") {
+    container.innerHTML = `<div class="rounded-lg border border-red-300 bg-red-50 text-red-900 p-2.5 flex items-center justify-between gap-2 text-[11px]">
+      <span><i class="fa-solid fa-circle-xmark mr-1" aria-hidden="true"></i>Error al consultar alertas: ${esc(error)}</span>
+      <button type="button" id="btn-retry-alerts" class="px-2 py-1 rounded bg-red-900 text-white font-bold shrink-0">Reintentar</button>
+    </div>`;
+    $("btn-retry-alerts")?.addEventListener("click", () => loadAlerts());
+    return;
+  }
+
+  if (state === "clean") {
+    container.innerHTML = `<p class="text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-2 text-[11px] font-medium"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Sin alertas activas.</p>`;
+    return;
+  }
+
+  const parts = [];
+  if (alerts.length > 0) {
+    parts.push(
+      alerts
+        .map((a) => {
+          const isHigh = a.severity === "alta";
+          const badgeClass = isHigh
+            ? "bg-red-100 text-red-900 border-red-300"
+            : "bg-amber-100 text-amber-950 border-amber-300";
+          const icon = isHigh ? "fa-circle-exclamation" : "fa-triangle-exclamation";
+          const sevLabel = isHigh ? "Alta" : "Media";
+          const unit = a.unit ? ` ${esc(a.unit)}` : "";
+          const refText = a.reference != null ? ` · Ref: ${esc(a.reference)}${unit}` : "";
+          return `<article class="rounded-lg border border-stone-200 bg-stone-50 p-2.5 flex flex-col gap-1">
+            <div class="flex flex-wrap items-center gap-2 text-[11px]">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-bold ${badgeClass}"><i class="fa-solid ${icon}" aria-hidden="true"></i>${sevLabel}</span>
+              <button type="button" data-alert-field-id="${esc(a.field_id)}" class="font-bold text-emerald-800 hover:text-emerald-900 underline text-left">${esc(a.field_name)}</button>
+              <span class="text-stone-600 ml-auto">${esc(a.date)}</span>
+            </div>
+            <p class="text-[11px] text-stone-900"><strong>${esc(a.variable)}:</strong> ${esc(a.value)}${unit} (umbral: ${esc(a.threshold)}${unit}${refText})</p>
+            <p class="text-[11px] text-stone-700">${esc(a.message)}</p>
+          </article>`;
+        })
+        .join(""),
+    );
+  } else {
+    parts.push(
+      `<p class="text-stone-800 bg-stone-100 border border-stone-200 rounded-lg px-2.5 py-2 text-[11px]"><i class="fa-solid fa-clock mr-1" aria-hidden="true"></i>Sin alertas emitidas, pero hay evaluaciones pendientes.</p>`,
+    );
+  }
+
+  if (notEvaluated.length > 0) {
+    parts.push(
+      `<div class="rounded-lg border border-stone-300 bg-stone-50 p-2.5 space-y-1">
+        <p class="text-[11px] font-bold text-stone-800">No evaluadas (${notEvaluated.length})</p>
+        <ul class="list-disc list-inside space-y-0.5 text-[11px] text-stone-700">
+          ${notEvaluated.map((item) => `<li><strong>${esc(item.field_name)}</strong>: ${esc(item.reason)}</li>`).join("")}
+        </ul>
+      </div>`,
+    );
+  }
+
+  container.innerHTML = parts.join("");
+  container.querySelectorAll("[data-alert-field-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fid = btn.dataset.alertFieldId;
+      selectParcel(fid);
+      highlightParcelsOnMap([fid]);
+    });
+  });
+}
+
+async function loadAlerts() {
+  const container = $("alerts-content");
+  if (!container) return;
+  syncAlertThresholdInputs();
+  const q = new URLSearchParams({
+    drop_pct: String(alertThresholds.drop_pct),
+    frost_c: String(alertThresholds.frost_c),
+  });
+  try {
+    const r = await api(`/alerts?${q.toString()}`);
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      renderAlertsPanel({ error: err.detail || `HTTP ${r.status}` });
+      return;
+    }
+    const data = await r.json();
+    renderAlertsPanel(data);
+  } catch (e) {
+    renderAlertsPanel({ error: describeNetworkError(e) });
+  }
+}
+
+$("alerts-thresholds-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  alertThresholds = clampThresholds({
+    drop_pct: $("alert-drop-pct")?.value,
+    frost_c: $("alert-frost-c")?.value,
+  });
+  saveThresholds(typeof localStorage !== "undefined" ? localStorage : null, alertThresholds);
+  loadAlerts();
+});
+
 async function loadResumen() {
   renderFloatingParcels();
+  await loadAlerts();
 }
 
 // ===== Teledetección (GIS + Heatmap + Índices) =====
@@ -2076,6 +2232,7 @@ const SUGGESTED_CHAT_QUESTIONS = [
   "Muéstrame la gráfica de NDVI de los últimos 6 meses",
   "Haz una tabla comparando mis parcelas",
   "Muéstrame mis parcelas en el mapa",
+  "¿Hay alertas en mis parcelas?",
   "Dame un resumen agronómico de esta parcela",
 ];
 
@@ -2134,6 +2291,7 @@ const artifactRenderer = createArtifactRenderer({
   getChartCtor: () => window.Chart,
   onShowMap: highlightParcelsOnMap,
   getParcelName: (id) => parcels.find((p) => p.id === id)?.name || id,
+  getExportPrefix: () => (isDemoMode ? "DEMO" : ""),
 });
 
 function renderSuggestedQuestions(container) {
@@ -2305,16 +2463,24 @@ $("btn-new-chat")?.addEventListener("click", () => {
 });
 
 // ===== Telemetría Modal =====
+let lastFocusedBeforeModal = null;
+
 function openTelemetryModal() {
+  lastFocusedBeforeModal = document.activeElement;
   $("telemetry-modal").classList.remove("hidden");
   $("telemetry-modal").classList.add("flex");
   $("telemetry-session-id").innerText = sessionId;
+  $("btn-close-telemetry")?.focus();
   loadTelemetryEvents();
   track("telemetry_open", {});
 }
 function closeTelemetryModal() {
   $("telemetry-modal").classList.add("hidden");
   $("telemetry-modal").classList.remove("flex");
+  if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+    lastFocusedBeforeModal.focus();
+    lastFocusedBeforeModal = null;
+  }
 }
 async function loadTelemetryEvents() {
   const content = $("telemetry-content");
@@ -2456,7 +2622,7 @@ async function connectUserDatabase() {
   if (!creds.dbUrl) return null;
   track("connect_db_attempt", {});
   try {
-    const r = await fetch(apiUrl("/credentials/connect-db"), {
+    const r = await apiFetch("/credentials/connect-db", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ database_url: creds.dbUrl })
@@ -2516,7 +2682,7 @@ $("btn-save-creds").addEventListener("click", async () => {
 });
 $("btn-check-env").addEventListener("click", async () => {
   try {
-    const r = await fetch(apiUrl("/credentials/status"));
+    const r = await apiFetch("/credentials/status");
     if (!r.ok) return notify("No disponible", "No se pudo consultar el .env del servidor.");
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2655,7 +2821,7 @@ async function connectUserProfile() {
   let sbUrl = creds.sbUrl || creds.dbUrl;
   if (!sbUrl) {
     try {
-      const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
+      const r = await apiFetch("/credentials/status", { headers: authHeaders() });
       if (r.ok) {
         const s = await r.json();
         if (s.supabase_url) sbUrl = s.supabase_url;
@@ -2671,7 +2837,7 @@ async function connectUserProfile() {
   try {
     fingerprint = await sha256(sbUrl);
     track("profile_connect_attempt", { hash: fingerprint });
-    const r = await fetch(apiUrl("/profiles/connect"), {
+    const r = await apiFetch("/profiles/connect", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ supabase_url_hash: fingerprint, display_name: $("settings-display-name").value || "Agrónomo" })
@@ -2717,7 +2883,7 @@ async function loadSharedProfile(id) {
   $("btn-telemetry").style.display = "none";
 
   try {
-    const r = await fetch(apiUrl(`/profiles/${id}`));
+    const r = await apiFetch(`/profiles/${id}`);
     if (r.ok) {
       currentProfile = await r.json();
       updateProfileUI();
@@ -2767,9 +2933,12 @@ function updateProfileUI() {
   }
 }
 
+let credsToastDismissed = false;
+
 async function checkMissingCredentials() {
+  if (credsToastDismissed) return;
   try {
-    const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
+    const r = await apiFetch("/credentials/status", { headers: authHeaders() });
     if (!r.ok) return;
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2787,17 +2956,27 @@ async function checkMissingCredentials() {
 
       const toast = $("creds-toast-warning");
       if (missing.length > 0) {
-        toast.innerHTML = `<div class="bg-amber-500 text-stone-950 p-4 rounded-xl shadow-2xl border border-amber-400 flex flex-col gap-2">
-          <div class="flex items-center gap-2">
-            <i class="fa-solid fa-triangle-exclamation text-lg"></i>
-            <span class="font-bold text-xs">Faltan credenciales críticas:</span>
+        toast.innerHTML = `<div class="bg-amber-100 text-stone-950 p-3 rounded-xl shadow-xl border border-amber-400 flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i class="fa-solid fa-triangle-exclamation text-amber-700" aria-hidden="true"></i>
+              <span class="font-bold text-xs">Faltan credenciales:</span>
+            </div>
+            <button type="button" data-action="dismiss-creds-toast" aria-label="Cerrar aviso" class="text-stone-700 hover:text-stone-950 px-1.5 py-0.5 rounded text-xs font-bold">✕</button>
           </div>
-          <p class="text-[10px] text-stone-900 leading-tight">Para la funcionalidad completa necesitas configurar: ${missing.map(esc).join(", ")}.</p>
-          <button data-action="open-config" class="mt-1 bg-stone-900 text-amber-400 font-bold text-[10px] px-3 py-1.5 rounded-lg border border-stone-800 hover:bg-stone-800 transition-all">
+          <p class="text-[11px] text-stone-900 leading-snug">Para la funcionalidad completa configura: ${missing.map(esc).join(", ")}.</p>
+          <button type="button" data-action="open-config" class="mt-0.5 bg-stone-900 text-amber-300 font-bold text-[11px] px-3 py-1.5 rounded-lg hover:bg-stone-800 transition-all">
             Configurar Credenciales
           </button>
         </div>`;
-        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => switchTab("tab-config"));
+        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => {
+          toast.classList.add("hidden");
+          switchTab("tab-config");
+        });
+        toast.querySelector('[data-action="dismiss-creds-toast"]')?.addEventListener("click", () => {
+          credsToastDismissed = true;
+          toast.classList.add("hidden");
+        });
         toast.classList.remove("hidden");
       } else {
         toast.classList.add("hidden");
@@ -2805,6 +2984,70 @@ async function checkMissingCredentials() {
     }
   } catch {}
 }
+
+// Navegación inferior móvil y cierre con Escape de modales/menús
+document.querySelectorAll("[data-mobile-target]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.mobileTarget;
+    if (target === "config") {
+      switchTab("tab-config");
+      setMobileView("module");
+    } else if (target === "map") {
+      switchTab("tab-resumen");
+      setMobileView("map");
+    } else {
+      setMobileView(target);
+    }
+  });
+});
+
+document.querySelectorAll("[data-mobile-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    switchTab(btn.dataset.mobileTab);
+    setMobileView("module");
+  });
+});
+
+$("btn-mobile-modules")?.addEventListener("click", () => {
+  const drawer = $("mobile-modules-drawer");
+  if (!drawer) return;
+  const willOpen = drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !willOpen);
+  $("btn-mobile-modules").setAttribute("aria-expanded", String(willOpen));
+});
+
+$("btn-mobile-telemetry")?.addEventListener("click", () => {
+  $("mobile-modules-drawer")?.classList.add("hidden");
+  $("btn-mobile-modules")?.setAttribute("aria-expanded", "false");
+  openTelemetryModal();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("telemetry-modal") && !$("telemetry-modal").classList.contains("hidden")) {
+    closeTelemetryModal();
+    return;
+  }
+  if ($("reprocess-modal") && !$("reprocess-modal").classList.contains("hidden")) {
+    $("reprocess-modal").classList.add("hidden");
+    return;
+  }
+  if ($("mobile-modules-drawer") && !$("mobile-modules-drawer").classList.contains("hidden")) {
+    $("mobile-modules-drawer").classList.add("hidden");
+    $("btn-mobile-modules")?.setAttribute("aria-expanded", "false");
+    $("btn-mobile-modules")?.focus();
+    return;
+  }
+  if ($("profile-dropdown") && !$("profile-dropdown").classList.contains("hidden")) {
+    $("profile-dropdown").classList.add("hidden");
+    $("btn-profile-menu")?.focus();
+    return;
+  }
+  if ($("farm-selector-dropdown") && !$("farm-selector-dropdown").classList.contains("hidden")) {
+    $("farm-selector-dropdown").classList.add("hidden");
+    $("btn-farm-selector-toggle")?.focus();
+  }
+});
 
 // ===== Sincronización del Selector de Parcela =====
 $("select-parcela").addEventListener("change", async () => {
@@ -2836,39 +3079,116 @@ $("select-parcela").addEventListener("change", async () => {
   }
 });
 
+let backendRetryInFlight = false;
+
 async function checkBackendStatusWithRetry() {
+  if (isDemoMode || backendRetryInFlight) return;
+  backendRetryInFlight = true;
   const statusEl = $("db-status-text");
-  const delays = [2000, 4000, 6000];
-  for (let attempt = 0; attempt <= delays.length; attempt++) {
-    try {
-      const r = await fetch(apiUrl("/status"));
-      if (r.ok) {
-        backendOk = true;
-        statusEl.innerText = "Backend conectado";
-        statusEl.classList.replace("text-stone-400", "text-emerald-400");
-        return;
-      }
-      if (r.status < 500 || attempt === delays.length) break;
-    } catch {
-      if (attempt === delays.length) break;
-    }
-    statusEl.innerText = "Despertando backend (puede tardar si el Space estaba dormido)...";
-    await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
-  }
-  backendOk = false;
-  statusEl.innerText = "Backend no disponible";
-}
-
-(async function init() {
-  track("session_start", { w: window.innerWidth, h: window.innerHeight });
-
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const sharedProfileId = hashParams.get("profile");
-
-  await checkBackendStatusWithRetry();
+  const retryBtn = $("btn-retry-backend");
+  if (retryBtn) retryBtn.classList.add("hidden");
 
   try {
-    const r = await fetch(apiUrl("/credentials/status"));
+    for (let attempt = 0; attempt <= BACKEND_RETRY_DELAYS_MS.length; attempt++) {
+      if (isDemoMode) return;
+      try {
+        const r = await apiFetch("/status");
+        if (r.ok) {
+          backendOk = true;
+          statusEl.innerText = "Backend conectado";
+          statusEl.classList.replace("text-stone-300", "text-emerald-400");
+          statusEl.classList.replace("text-stone-400", "text-emerald-400");
+          if (retryBtn) retryBtn.classList.add("hidden");
+          updateStatus();
+          checkMissingCredentials();
+          await refreshParcels();
+          if (!$("section2-chat")?.classList.contains("hidden")) loadChatHistory();
+          return;
+        }
+        if (r.status < 500 || attempt === BACKEND_RETRY_DELAYS_MS.length) break;
+      } catch {
+        if (attempt === BACKEND_RETRY_DELAYS_MS.length) break;
+      }
+      statusEl.innerText = "Despertando backend (puede tardar hasta 2 min si el Space está dormido)…";
+      await new Promise((resolve) => setTimeout(resolve, BACKEND_RETRY_DELAYS_MS[attempt]));
+    }
+    backendOk = false;
+    statusEl.innerText = "Backend no disponible";
+    if (retryBtn) retryBtn.classList.remove("hidden");
+  } finally {
+    backendRetryInFlight = false;
+  }
+}
+
+$("btn-retry-backend")?.addEventListener("click", () => {
+  checkBackendStatusWithRetry();
+});
+
+async function enterDemoMode() {
+  if (isDemoMode) return;
+  isDemoMode = true;
+  demoResponder = createDemoResponder();
+  backendOk = true;
+  document.body.classList.add("demo-mode");
+  document.title = `DEMO — ${DEFAULT_TITLE}`;
+  $("demo-banner")?.classList.remove("hidden");
+  $("creds-toast-warning")?.classList.add("hidden");
+  $("btn-retry-backend")?.classList.add("hidden");
+  $("btn-save-creds")?.setAttribute("disabled", "true");
+  $("btn-save-attributes")?.setAttribute("disabled", "true");
+  $("btn-run-query")?.setAttribute("disabled", "true");
+  const statusEl = $("db-status-text");
+  if (statusEl) {
+    statusEl.innerText = "DEMO · Sin conexión al backend";
+    statusEl.className = "text-amber-300";
+  }
+  await refreshParcels();
+  const firstId = parcels[0]?.id;
+  if (firstId) {
+    selectParcel(firstId);
+  }
+  switchTab("tab-resumen");
+  if (typeof map !== "undefined" && map) setTimeout(() => map.invalidateSize(), 100);
+}
+
+async function exitDemoMode() {
+  if (!isDemoMode) return;
+  isDemoMode = false;
+  demoResponder = null;
+  document.body.classList.remove("demo-mode");
+  document.title = DEFAULT_TITLE;
+  $("demo-banner")?.classList.add("hidden");
+  $("btn-save-creds")?.removeAttribute("disabled");
+  $("btn-save-attributes")?.removeAttribute("disabled");
+  $("btn-run-query")?.removeAttribute("disabled");
+  if (location.hash === "#demo") history.replaceState(null, "", "#tab-resumen");
+  parcels = [];
+  startNewChatSession();
+  renderFloatingParcels();
+  renderParcelsOnMap();
+  checkBackendStatusWithRetry();
+}
+
+$("btn-enter-demo")?.addEventListener("click", () => enterDemoMode());
+$("btn-exit-demo")?.addEventListener("click", () => exitDemoMode());
+
+(async function init() {
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  if (location.hash === "#demo") {
+    initMap();
+    await enterDemoMode();
+    return;
+  }
+
+  track("session_start", { w: window.innerWidth, h: window.innerHeight });
+
+  const sharedProfileId = hashParams.get("profile");
+
+  // No bloquear mapa ni interfaz mientras un Space dormido despierta.
+  checkBackendStatusWithRetry();
+
+  try {
+    const r = await apiFetch("/credentials/status");
     if (r.ok) {
       const s = await r.json();
       appEnv = s.env || "development";
@@ -2885,7 +3205,7 @@ async function checkBackendStatusWithRetry() {
     const savedProfileId = localStorage.getItem("agrovision_profile_id");
     if (savedProfileId) {
       try {
-        const r = await fetch(apiUrl(`/profiles/${savedProfileId}`));
+        const r = await apiFetch(`/profiles/${savedProfileId}`);
         if (r.ok) {
           currentProfile = await r.json();
           profileId = currentProfile.id;
