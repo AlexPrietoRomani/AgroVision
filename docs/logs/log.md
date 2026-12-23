@@ -6,6 +6,45 @@
 
 ---
 
+## 2026-12-22 — `POST /api/chat` respondía HTTP 500 en toda petición — Backend / Agente / Tests
+
+### 1. Síntoma Observado / Reporte
+Todo turno del asistente fallaba con `HTTP 500 Internal Server Error`.
+*   **Qué falló:** `POST /api/chat`.
+*   **Entorno:** Código de `main`/`feat/f11-chat-estable` (cualquier despliegue).
+*   **Logs / Traza de Error:**
+    ```text
+    AttributeError: 'ChatRequest' object has no attribute 'message'
+    404 de Groq para el modelo llama-3.3-70b-versatile
+    ```
+
+### 2. Hipótesis de Diagnóstico
+1.  **Hipótesis 1:** El cuerpo que envía la UI es incorrecto. → *Resultado:* Descartada; envía `session_id`, `message` y `field_id`.
+2.  **Hipótesis 2:** El esquema no declara los campos que usa el handler. → *Resultado:* Confirmada.
+3.  **Hipótesis 3:** El modelo fijado ya no está disponible. → *Resultado:* Confirmada.
+
+### 3. Causa Raíz
+1.  `ChatRequest` solo declaraba `field_id`; Pydantic descartaba el resto.
+2.  El modelo estaba fijo en el código y Groq lo dejó de servir.
+3.  Fallo latente en la misma ruta: la herramienta de clima llamaba `weather_series(lat, lon, …)` con la firma `(session, field_id, …)`.
+4.  Ningún test llamaba al endpoint por HTTP.
+
+### 4. Resolución e Implementación
+*   `ChatRequest` declara y valida `session_id` y `message`.
+*   Modelo en `Settings.groq_model` (`GROQ_MODEL`); errores de Groq traducidos a 401/429/502.
+*   Argumentos inválidos de herramientas vuelven al modelo como texto; herramienta de clima corregida.
+*   `tests/unit/test_chat_api.py` cubre el endpoint por HTTP con Groq simulado.
+
+### 5. Verificación y Mediciones
+*   Tests en rojo antes del arreglo y en verde después, con Groq y base de datos simulados.
+*   No se probó contra Groq ni contra una base de datos real.
+
+### 6. Lecciones Aprendidas (Retroalimentación)
+*   Cada endpoint necesita al menos un test HTTP, no solo tests de sus servicios.
+*   Los identificadores de modelos de terceros van en configuración.
+
+---
+
 ## 2026-10-20 — Gate global de F02 bloqueado por deuda preexistente de F01 — Backend / DB / Tests
 
 ### 1. Síntoma Observado / Reporte

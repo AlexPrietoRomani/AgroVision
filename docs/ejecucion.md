@@ -11,7 +11,7 @@
 > **BYOK vs local:** Las variables de Supabase, Copernicus y Groq son *Bring Your Own Key* — las introduces por sesión (cabeceras `X-User-*`) y no se persisten en la imagen. Solo `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY` son necesarias para que la app se conecte a tu propia BD de parcela; el resto (`DEV_GROQ_API_KEY`, `DEV_COPERNICUS_CLIENT_ID/SECRET`) son opcionales para desarrollo local sin el flujo BYOK activo.
 >
 > - **Parcelas / Teledetección / Resumen** → Tu propia base de datos Supabase (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`). Sin estas llaves, la app funciona en modo *standby* sin persistencia. Para índices espectrales, **Copernicus** (`DEV_COPERNICUS_CLIENT_ID/SECRET`) es opcional para datos de prueba.
-> - **Asistente** → **Groq** (`DEV_GROQ_API_KEY`). Si no está configurada, el asistente usa un mock local. En producción, el usuario inyecta la clave por sesión (BYOK).
+> - **Asistente** → **Groq** (`DEV_GROQ_API_KEY`). Sin llave, `POST /api/chat` responde 400. El modelo se elige con `GROQ_MODEL` (por defecto `openai/gpt-oss-120b`). En producción, el usuario inyecta la clave por sesión (BYOK).
 > - **Clima** → Open-Meteo no necesita llave; los datos se obtienen por coordenadas. Copernicus es opcional para índices adicionales.
 > - **Conteo** → **EN DESARROLLO** (standby): la pestaña muestra *"Módulo en preparación"*. Se habilita cuando el **repo del modelo** (proyecto separado) publique el artefacto. Para demostrar el flujo con datos de prueba (mock) — ver §3.5.
 
@@ -120,7 +120,7 @@ Supabase provee la base de datos PostgreSQL con PostGIS, la API REST/PostgREST y
 
 ---
 
-#### 1.2.2 Guía Paso a Paso: Groq (Asistente Agéntico RAG / Llama 3)
+#### 1.2.2 Guía Paso a Paso: Groq (Asistente Agéntico RAG)
 
 1. Entra a [https://console.groq.com/](https://console.groq.com/) e inicia sesión (o crea cuenta gratis).
 2. En la barra lateral izquierda, haz clic en **API Keys** (o ve directo a [https://console.groq.com/keys](https://console.groq.com/keys)).
@@ -131,7 +131,9 @@ Supabase provee la base de datos PostgreSQL con PostGIS, la API REST/PostgREST y
 - **En `.env`:**
   ```bash
   DEV_GROQ_API_KEY=gsk_placeholder_groq_key
+  GROQ_MODEL=openai/gpt-oss-120b   # opcional; debe soportar tool calling
   ```
+- **Errores del asistente:** 401 (llave rechazada), 429 (límite de uso; respeta `Retry-After`), 502 (Groq no respondió, p. ej. un `GROQ_MODEL` retirado).
 
 ---
 
@@ -453,6 +455,8 @@ uv run python -m pytest tests/e2e -v
 > - `test_db.py` → requiere `DATABASE_URL` (Supabase).
 > - `test_teledeteccion.py` → requiere `DATABASE_URL` + Copernicus.
 > - `test_agent.py` → requiere `DATABASE_URL` + Groq.
+>
+> **CI:** `.github/workflows/ci.yml` corre en cada PR y en push a `main`: ruff, tests unitarios (más `test_security.py` y `test_api.py`), `pnpm run check`, `pnpm test`, build de la UI y smoke. No usa secretos. En Windows, `test_deploy_script.py` usa Git Bash (no el `bash` de WSL).
 >
 > Con todas las llaves puestas corren ~58 pruebas en verde. Se usa `python -m pytest` (no el shim `pytest.exe`) por el tema de OneDrive descrito en §6.
 
