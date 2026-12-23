@@ -60,14 +60,18 @@ def _async_url(dsn: str | None = None) -> URL:
     """
     dsn = dsn or os.environ.get("DATABASE_URL", "")
     if not _is_valid_dsn(dsn):
-        raise ValueError(f"DSN inválido o placeholder: {dsn!r}")
-    parsed = urlparse(dsn)
+        raise ValueError("DSN inválido o placeholder (revisa DATABASE_URL).")
+    try:
+        parsed = urlparse(dsn)
+        port = parsed.port
+    except ValueError:  # su mensaje puede incluir un trozo de la contraseña
+        raise ValueError("DSN mal formado (codifica los símbolos de la contraseña).") from None
     return URL.create(
         "postgresql+asyncpg",
         username=unquote(parsed.username) if parsed.username else None,
         password=unquote(parsed.password) if parsed.password else None,
         host=parsed.hostname,
-        port=parsed.port,
+        port=port,
         database=parsed.path.lstrip("/") or None,
     )
 
@@ -98,6 +102,7 @@ async def apply_migrations(dsn: str | None = None) -> list[str]:
     de los archivos aplicados.
     """
     from backend.db.migrate import apply_migrations as _apply
+
     return await _apply(dsn)
 
 

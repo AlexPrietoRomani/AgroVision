@@ -12,8 +12,9 @@ Supabase directamente desde la UI. Expone dos endpoints:
 Seguridad:
     - Solo tablas explícitamente permitidas (`ALLOWED_TABLES`).
     - Solo consultas `SELECT` (bloquea INSERT/UPDATE/DELETE/ALTER/DROP).
-    - Límite de 1000 filas por consulta.
-    - Timeout de 10 segundos.
+    - La garantía real es la transacción `READ ONLY` de PostgreSQL, no el filtro de texto.
+    - Tope de 1000 filas por consulta, tenga o no `LIMIT` propio.
+    - `statement_timeout` de 10 segundos.
 
 Entradas / Dependencias:
     - `backend.api.deps.get_db`, `backend.api.deps.get_user_keys`.
@@ -180,13 +181,15 @@ async def run_query(
 
     sql = _validate_query(sql)
 
-    # Añadir LIMIT si no existe
-    if "LIMIT" not in sql.upper():
-        sql = f"{sql} LIMIT {MAX_ROWS}"
+    # Envolver impone el tope aunque la consulta traiga su LIMIT; los saltos de línea evitan
+    # que un comentario `--` final se trague el paréntesis.
+    sql = f"SELECT * FROM (\n{sql}\n) AS consulta LIMIT {MAX_ROWS}"
 
     try:
+        await session.execute(text("SET TRANSACTION READ ONLY"))
+        await session.execute(text("SET LOCAL statement_timeout = '10s'"))
         result = await session.execute(text(sql))
-        rows = [dict(row._mapping) for row in result.fetchall()]
+        rows = [dict(row._mapping) for row in result.fetchmany(MAX_ROWS)]
         # Convertir tipos no serializables
         for row in rows:
             for k, v in row.items():

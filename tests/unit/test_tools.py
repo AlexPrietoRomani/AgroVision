@@ -13,6 +13,11 @@ Ejecución:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
+from backend.services import tools
 from backend.services.tools import TOOLS_SCHEMA, _describe_trend, _in_range
 
 
@@ -59,3 +64,23 @@ def test_in_range() -> None:
     assert _in_range("2026-03-01", "2026-01-01", "2026-12-31")
     assert not _in_range("2025-12-01", "2026-01-01", None)
     assert _in_range("2026-03-01", None, None)
+
+
+@pytest.mark.asyncio
+async def test_clima_consulta_la_serie_de_la_parcela(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La herramienta de clima usa la firma real de `weather_series` (sesión, id, rango)."""
+    session = object()
+
+    async def get_field_by_name(_session: object, _name: str) -> SimpleNamespace:
+        return SimpleNamespace(id="f1")
+
+    async def weather_series(s: object, field_id: str, start: str, end: str) -> list[dict]:
+        assert (s, field_id, start, end) == (session, "f1", "2026-01-01", "2026-02-28")
+        return [{"precip_mm": 3.0, "temp_mean_c": 20.0}]
+
+    monkeypatch.setattr(tools.repo, "get_field_by_name", get_field_by_name)
+    monkeypatch.setattr(tools.weather, "weather_series", weather_series)
+
+    out = await tools.get_weather_context(session, "Lote A", "2026-01-01", "2026-02-28")
+
+    assert "3.0 mm" in out
