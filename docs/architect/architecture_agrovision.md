@@ -267,14 +267,14 @@ Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Lo
 | Proveedor | URL base | Modelo por defecto | Nivel gratuito |
 | :--- | :--- | :--- | :--- |
 | `groq` | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` (o `GROQ_MODEL`) | Con límites por minuto y día |
-| `google` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-helium` | Usa el contenido para mejorar sus productos |
-| `openrouter` | `https://openrouter.ai/api/v1` | `google/gemma-4-31b-it:free` | `:free`: 20 peticiones/min y 50/día (1000/día con 10 créditos comprados) |
+| `google` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash-lite` | Usa el contenido para mejorar sus productos |
+| `openrouter` | `https://openrouter.ai/api/v1` | `nvidia/nemotron-3.5-lightning:free` | `:free`: 20 peticiones/min y 50/día (1000/día con 10 créditos comprados) |
 
 - **Cabeceras:** `X-User-LLM-Provider`, `X-User-LLM-Key`, `X-User-LLM-Model` (opcional). `X-User-Groq-Key` equivale a `provider=groq`; si llegan las nuevas, mandan. Llave sin proveedor, proveedor desconocido o modelo mal formado → 422; sin llave → 400.
 - **Sin SSRF:** el usuario nunca envía una URL. Solo el operador puede fijar `LLM_BASE_URL` (endpoint compatible con OpenAI): entonces **todas** las peticiones van allí, con la llave que envíe el usuario (en desarrollo, la del entorno) y el modelo del usuario o `LLM_MODEL`.
 - **Desarrollo:** sin llave en cabeceras se usa `LLM_PROVIDER` + `LLM_API_KEY` + `LLM_MODEL` y después `DEV_GROQ_API_KEY`, sin enviar la llave de un proveedor a otro. En producción no hay fallback de llaves.
 - **`tool_calls`** se reenvía intacto (Gemini exige recibir su firma de razonamiento).
-- **Errores:** llevan el nombre del proveedor y nunca la llave ni su mensaje original: 401, 402 (saldo), 429 (con `Retry-After`) y 502; un 200 con `error` en el cuerpo se trata como error.
+- **Errores:** llevan el nombre del proveedor y nunca la llave ni su mensaje original: 401, 402 (saldo), 429 (con `Retry-After`; distingue el modelo gratuito saturado de tu cuota), 503 (modelo saturado), 504 (sin respuesta en 120 s) y 502; un 200 con `error` en el cuerpo se trata como error.
 - **Estado:** `GET /api/credentials/status` devuelve `llm`, `llm_provider` y, por compatibilidad, `groq`.
 
 **Detalles de acotamiento:**

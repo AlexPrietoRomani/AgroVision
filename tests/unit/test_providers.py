@@ -23,8 +23,8 @@ URLS = {
 }
 MODELS = {
     "groq": "openai/gpt-oss-120b",
-    "google": "gemini-helium",
-    "openrouter": "google/gemma-4-31b-it:free",
+    "google": "gemini-3.5-flash-lite",
+    "openrouter": "nvidia/nemotron-3.5-lightning:free",
 }
 ENV = (
     "APP_ENV",
@@ -56,7 +56,10 @@ def llm(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     def handler(request: httpx.Request) -> httpx.Response:
         state.requests.append(request)
-        return state.responses.pop(0) if state.responses else _completion(content="listo")
+        response = state.responses.pop(0) if state.responses else _completion(content="listo")
+        if isinstance(response, Exception):
+            raise response
+        return response
 
     real_client = httpx.AsyncClient
     monkeypatch.setattr(
@@ -269,3 +272,69 @@ def test_preflight_admite_las_cabeceras_nuevas(llm: SimpleNamespace) -> None:
     )
     assert response.status_code == 200
     assert response.headers["access-control-allow-headers"] == names
+
+
+def test_llave_invalida_de_google_con_su_cuerpo_real(llm: SimpleNamespace) -> None:
+    body = [
+        {
+            "error": {
+                "code": 400,
+                "message": "Please pass a valid API key",
+                "status": "INVALID_ARGUMENT",
+            }
+        }
+    ]
+    llm.responses = [httpx.Response(400, json=body)]
+    response = llm.post(_headers("google"))
+    assert response.status_code == 401
+    assert "Google rechazó la llave" in response.json()["detail"]
+
+
+def test_timeout_de_120_s_con_mensaje_propio(llm: SimpleNamespace) -> None:
+    llm.responses = [httpx.ReadTimeout("lento")]
+    response = llm.post(_headers("google"))
+    assert llm.requests[0].extensions["timeout"]["read"] == 120
+    assert response.status_code == 504
+    detail = response.json()["detail"]
+    assert "Google" in detail and "modelo más rápido" in detail
+
+
+@pytest.mark.parametrize(
+    "upstream",
+    [
+        httpx.Response(503, json=[{"error": {"message": "experiencing high demand " + KEY}}]),
+        httpx.Response(200, json={"error": {"code": 503, "message": KEY}}),
+    ],
+)
+def test_modelo_saturado_503(llm: SimpleNamespace, upstream: httpx.Response) -> None:
+    llm.responses = [upstream]
+    response = llm.post(_headers("google", model="gemini-3.8-flash"))
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "gemini-3.8-flash está saturado; reintenta o elige otro modelo."
+    )
+
+
+_UPSTREAM_429 = {
+    "error": {
+        "code": 429,
+        "message": "Provider returned error",
+        "metadata": {"raw": f"modelo:free is temporarily rate-limited upstream. {KEY}"},
+    }
+}
+
+
+@pytest.mark.parametrize("status", [429, 200])
+def test_429_de_modelo_gratuito_saturado_no_es_tu_cuota(llm: SimpleNamespace, status: int) -> None:
+    llm.responses = [httpx.Response(status, json=_UPSTREAM_429)]
+    response = llm.post(_headers("openrouter"))
+    detail = response.json()["detail"]
+    assert response.status_code == 429
+    assert "no es tu cuota" in detail and "otro modelo" in detail
+    assert KEY not in response.text and "upstream" not in response.text
+
+
+def test_la_llave_pegada_como_modelo_no_se_repite(llm: SimpleNamespace) -> None:
+    llm.responses = [httpx.Response(503)]
+    response = llm.post(_headers("google", model=KEY))
+    assert response.status_code == 503 and KEY not in response.text

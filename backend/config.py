@@ -53,9 +53,13 @@ LLM_PROVIDERS: dict[str, tuple[str, str, str]] = {
     "google": (
         "Google",
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        "gemini-helium",
+        "gemini-3.5-flash-lite",
     ),
-    "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "google/gemma-4-31b-it:free"),
+    "openrouter": (
+        "OpenRouter",
+        "https://openrouter.ai/api/v1",
+        "nvidia/nemotron-3.5-lightning:free",
+    ),
 }
 
 

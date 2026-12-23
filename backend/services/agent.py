@@ -47,6 +47,8 @@ from backend.services.tools import TOOL_DISPATCH, TOOLS_SCHEMA
 _MAX_TOOL_ROUNDS = 4
 _MAX_HISTORY = 20
 _MAX_ARTIFACTS = 5
+_TIMEOUT_S = 120
+_INVALID_KEY = ("API key not valid", "API_KEY_INVALID", "Please pass a valid API key")
 _PARAMETERS = {t["function"]["name"]: t["function"]["parameters"] for t in TOOLS_SCHEMA}
 
 
@@ -91,8 +93,14 @@ def _tool_use_failed(response: httpx.Response) -> bool:
     return response.status_code == 400 and "tool_use_failed" in response.text
 
 
-def _provider_error(name: str, status: object, retry: str | None = None) -> HTTPException:
+def _provider_error(
+    llm: LLMConfig, status: object, body: str, retry: str | None = None
+) -> HTTPException:
     """Traduce el fallo del proveedor a un error propio, sin repetir su mensaje."""
+    name = llm.name
+    # El modelo lo escribe el usuario: si pegó ahí la llave, no se repite.
+    model = "El modelo" if llm.key in llm.model else llm.model
+    headers = {"Retry-After": retry} if retry else None
     if status in (401, 403):
         return HTTPException(401, f"{name} rechazó la llave. Revísala en Credenciales.")
     if status == 402:
@@ -100,11 +108,21 @@ def _provider_error(name: str, status: object, retry: str | None = None) -> HTTP
             402,
             f"{name}: saldo o créditos insuficientes. Recarga créditos o elige otro modelo.",
         )
+    if status == 503:
+        return HTTPException(
+            503, f"{model} está saturado; reintenta o elige otro modelo.", headers=headers
+        )
+    if status == 429 and "temporarily rate-limited upstream" in body:
+        return HTTPException(
+            429,
+            f"{model} está saturado en {name} (no es tu cuota); reintenta o elige otro modelo.",
+            headers=headers,
+        )
     if status == 429:
         return HTTPException(
             429,
             f"Se alcanzó el límite de uso de {name}. Espera un momento y reintenta.",
-            headers={"Retry-After": retry} if retry else None,
+            headers=headers,
         )
     if status == 404:
         return HTTPException(502, f"{name} no encontró el modelo. Revisa el modelo elegido.")
@@ -116,7 +134,8 @@ async def _llm_chat(llm: LLMConfig, messages: list[dict], use_tools: bool) -> di
     """Llama al proveedor (con herramientas si `use_tools`) y devuelve el mensaje del asistente.
 
     Raises:
-        HTTPException: 401, 402 o 429 según el proveedor; 502 ante cualquier otro fallo.
+        HTTPException: 401, 402, 429 o 503 según el proveedor; 504 si no responde a tiempo;
+            502 ante cualquier otro fallo.
     """
     payload: dict = {"model": llm.model, "messages": messages, "temperature": 0.2}
     if use_tools:
@@ -131,7 +150,7 @@ async def _llm_chat(llm: LLMConfig, messages: list[dict], use_tools: bool) -> di
                     f"{llm.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {llm.key}"},
                     json=payload,
-                    timeout=60,
+                    timeout=_TIMEOUT_S,
                 )
                 if not _tool_use_failed(response):
                     break
@@ -143,19 +162,23 @@ async def _llm_chat(llm: LLMConfig, messages: list[dict], use_tools: bool) -> di
             )
         status = response.status_code
         # Google responde 400 (no 401) ante una llave inválida.
-        if status == 400 and any(
-            m in response.text for m in ("API key not valid", "API_KEY_INVALID")
-        ):
+        if status == 400 and any(marker in response.text for marker in _INVALID_KEY):
             status = 401
         if not response.is_success:
-            raise _provider_error(llm.name, status, response.headers.get("Retry-After"))
+            retry = response.headers.get("Retry-After")
+            raise _provider_error(llm, status, response.text, retry)
         data = response.json()
         # Algunos proveedores responden 200 con el error dentro del cuerpo.
         error = data.get("error") or data["choices"][0].get("error")
         if error:
             code = error.get("code") if isinstance(error, dict) else None
-            raise _provider_error(llm.name, code)
+            raise _provider_error(llm, code, response.text)
         return data["choices"][0]["message"]
+    except httpx.TimeoutException:
+        raise HTTPException(
+            504,
+            f"{llm.name} no respondió en {_TIMEOUT_S} s. Elige un modelo más rápido o reintenta.",
+        ) from None
     except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError):
         raise HTTPException(502, f"No se pudo obtener respuesta de {llm.name}.") from None
 
