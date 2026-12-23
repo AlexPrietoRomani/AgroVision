@@ -67,6 +67,19 @@
   - [X] SF9.1 — Sesión Multi-DSN por Usuario y Auto-Bootstrap de Migraciones SQL
 - [X] [**F10 — UI de Credenciales Guiada y Auto-Conexión de Base de Datos BYOK**](fases/F10-ui-credenciales-guiadas-y-autoconexion-bd.md)
   - [X] SF10.1 — Modal y Panel de Credenciales con `DATABASE_URL`, Guías Paso a Paso y Auto-Carga de Parcelas
+- [ ] [**F11 — Chat Estable, Render Seguro y CI**](fases/F11-chat-estable-seguro-y-ci.md)
+  - [ ] SF11.1 — Backend del chat, consultas de solo lectura y CI
+  - [ ] SF11.2 — Render seguro en la UI
+- [ ] [**F12 — Chat con Gráficas, Tablas y Mapa como Herramientas**](fases/F12-chat-con-graficas-y-tablas.md)
+  - [ ] SF12.1 — Herramientas y contrato en backend
+  - [ ] SF12.2 — Render de artefactos en la UI
+- [ ] [**F13 — Despliegue Dual: Amplify (UI) y Hugging Face (API + UI)**](fases/F13-despliegue-amplify-y-huggingface.md)
+  - [ ] SF13.1 — URL de API configurable
+  - [ ] SF13.2 — Backend multi-origen
+- [ ] [**F14 — Diseño Móvil, Modo Demo y Alertas**](fases/F14-movil-demo-y-alertas.md)
+  - [ ] SF14.1 — Diseño móvil y accesibilidad
+  - [ ] SF14.2 — Modo demo sin llaves
+  - [ ] SF14.3 — Alertas agronómicas
 
 <!-- indice-tareas:fin -->
 
