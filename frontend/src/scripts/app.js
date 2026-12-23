@@ -7,6 +7,7 @@ import { renderMarkdown } from "./markdown.js";
 import { createArtifactRenderer } from "./artifacts.js";
 import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
+import { apiUrl, describeNetworkError } from "./api.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -103,7 +104,7 @@ function updateStatus() {
     dot.className = "relative inline-flex rounded-full h-2 w-2 bg-red-500";
     return;
   }
-  fetch("./api/credentials/status", { headers: authHeaders() })
+  fetch(apiUrl("/credentials/status"), { headers: authHeaders() })
     .then((r) => r.ok ? r.json() : null)
     .then((s) => {
       if (!s) {
@@ -136,7 +137,7 @@ function updateStatus() {
 // ===== Telemetría (Fase 9) =====
 function track(action, meta = {}) {
   try {
-    fetch("./api/events", {
+    fetch(apiUrl("/events"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, meta, session_id: sessionId, ts: new Date().toISOString() }),
@@ -150,7 +151,7 @@ window.addEventListener("unhandledrejection", (e) => track("js_error", { message
 
 async function api(path, opts = {}) {
   try {
-    const res = await fetch("./api" + path, {
+    const res = await fetch(apiUrl(path), {
       ...opts,
       headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...authHeaders(), ...(opts.headers || {}) },
     });
@@ -2455,7 +2456,7 @@ async function connectUserDatabase() {
   if (!creds.dbUrl) return null;
   track("connect_db_attempt", {});
   try {
-    const r = await fetch("./api/credentials/connect-db", {
+    const r = await fetch(apiUrl("/credentials/connect-db"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ database_url: creds.dbUrl })
@@ -2485,7 +2486,7 @@ async function connectUserDatabase() {
     return data;
   } catch (e) {
     track("connect_db_error", { error: String(e) });
-    notify("Error de red", `No se pudo conectar a tu base de datos: ${e}`);
+    notify("Error de red", describeNetworkError(e));
     return null;
   }
 }
@@ -2515,7 +2516,7 @@ $("btn-save-creds").addEventListener("click", async () => {
 });
 $("btn-check-env").addEventListener("click", async () => {
   try {
-    const r = await fetch("./api/credentials/status");
+    const r = await fetch(apiUrl("/credentials/status"));
     if (!r.ok) return notify("No disponible", "No se pudo consultar el .env del servidor.");
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2654,7 +2655,7 @@ async function connectUserProfile() {
   let sbUrl = creds.sbUrl || creds.dbUrl;
   if (!sbUrl) {
     try {
-      const r = await fetch("./api/credentials/status", { headers: authHeaders() });
+      const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
       if (r.ok) {
         const s = await r.json();
         if (s.supabase_url) sbUrl = s.supabase_url;
@@ -2670,7 +2671,7 @@ async function connectUserProfile() {
   try {
     fingerprint = await sha256(sbUrl);
     track("profile_connect_attempt", { hash: fingerprint });
-    const r = await fetch("./api/profiles/connect", {
+    const r = await fetch(apiUrl("/profiles/connect"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ supabase_url_hash: fingerprint, display_name: $("settings-display-name").value || "Agrónomo" })
@@ -2716,7 +2717,7 @@ async function loadSharedProfile(id) {
   $("btn-telemetry").style.display = "none";
 
   try {
-    const r = await fetch(`./api/profiles/${id}`);
+    const r = await fetch(apiUrl(`/profiles/${id}`));
     if (r.ok) {
       currentProfile = await r.json();
       updateProfileUI();
@@ -2768,7 +2769,7 @@ function updateProfileUI() {
 
 async function checkMissingCredentials() {
   try {
-    const r = await fetch("./api/credentials/status", { headers: authHeaders() });
+    const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
     if (!r.ok) return;
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2835,21 +2836,39 @@ $("select-parcela").addEventListener("change", async () => {
   }
 });
 
+async function checkBackendStatusWithRetry() {
+  const statusEl = $("db-status-text");
+  const delays = [2000, 4000, 6000];
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      const r = await fetch(apiUrl("/status"));
+      if (r.ok) {
+        backendOk = true;
+        statusEl.innerText = "Backend conectado";
+        statusEl.classList.replace("text-stone-400", "text-emerald-400");
+        return;
+      }
+      if (r.status < 500 || attempt === delays.length) break;
+    } catch {
+      if (attempt === delays.length) break;
+    }
+    statusEl.innerText = "Despertando backend (puede tardar si el Space estaba dormido)...";
+    await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+  }
+  backendOk = false;
+  statusEl.innerText = "Backend no disponible";
+}
+
 (async function init() {
   track("session_start", { w: window.innerWidth, h: window.innerHeight });
 
   const hashParams = new URLSearchParams(location.hash.slice(1));
   const sharedProfileId = hashParams.get("profile");
 
-  try {
-    const r = await fetch("./api/status");
-    backendOk = r.ok;
-    $("db-status-text").innerText = backendOk ? "Backend conectado" : "Backend no disponible";
-    if (backendOk) { $("db-status-text").classList.replace("text-stone-400", "text-emerald-400"); }
-  } catch { $("db-status-text").innerText = "Backend no disponible"; }
+  await checkBackendStatusWithRetry();
 
   try {
-    const r = await fetch("./api/credentials/status");
+    const r = await fetch(apiUrl("/credentials/status"));
     if (r.ok) {
       const s = await r.json();
       appEnv = s.env || "development";
@@ -2866,7 +2885,7 @@ $("select-parcela").addEventListener("change", async () => {
     const savedProfileId = localStorage.getItem("agrovision_profile_id");
     if (savedProfileId) {
       try {
-        const r = await fetch(`./api/profiles/${savedProfileId}`);
+        const r = await fetch(apiUrl(`/profiles/${savedProfileId}`));
         if (r.ok) {
           currentProfile = await r.json();
           profileId = currentProfile.id;
