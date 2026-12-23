@@ -70,11 +70,11 @@
 - [X] [**F11 — Chat Estable, Render Seguro y CI**](fases/F11-chat-estable-seguro-y-ci.md)
   - [X] SF11.1 — Backend del chat, consultas de solo lectura y CI
   - [X] SF11.2 — Render seguro en la UI
-- [/] [**F12 — Chat con Gráficas, Tablas y Mapa como Herramientas**](fases/F12-chat-con-graficas-y-tablas.md)
-  - [ ] SF12.1 — Herramientas y contrato en backend
-  - [ ] SF12.2 — Render de artefactos en la UI
-  - [ ] SF12.3 — Proveedor de LLM a elección (tras SF12.1)
-- [ ] [**F13 — Despliegue Dual: Amplify (UI) y Hugging Face (API + UI)**](fases/F13-despliegue-amplify-y-huggingface.md)
+- [X] [**F12 — Chat con Gráficas, Tablas y Mapa como Herramientas**](fases/F12-chat-con-graficas-y-tablas.md)
+  - [X] SF12.1 — Herramientas y contrato en backend
+  - [X] SF12.2 — Render de artefactos en la UI
+  - [X] SF12.3 — Proveedor de LLM a elección (tras SF12.1)
+- [/] [**F13 — Despliegue Dual: Amplify (UI) y Hugging Face (API + UI)**](fases/F13-despliegue-amplify-y-huggingface.md)
   - [ ] SF13.1 — URL de API configurable
   - [ ] SF13.2 — Backend multi-origen
 - [ ] [**F14 — Diseño Móvil, Modo Demo y Alertas**](fases/F14-movil-demo-y-alertas.md)
