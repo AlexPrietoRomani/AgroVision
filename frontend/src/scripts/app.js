@@ -10,6 +10,20 @@ import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
 import { apiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
 import { createDemoResponder } from "./demo.js";
 import { loadThresholds, saveThresholds, clampThresholds, classifyAlertsState } from "./alerts.js";
+import {
+  isFiniteNum,
+  calcDewPoint,
+  calcVPD,
+  sumValid,
+  meanValid,
+  minValid,
+  maxValid,
+  fmtMetric,
+  findLatestValidRecord,
+  findLatestValidDay,
+  formatCoverageNote,
+  emptyHourRecord,
+} from "./weather.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -1154,23 +1168,11 @@ let chartWaterBalance = null; // Store bottom chart instance globally in this bl
 // Td = (b * alpha(T,RH)) / (a - alpha(T,RH)) where alpha(T,RH) = (a*T)/(b+T) + ln(RH/100)
 // Standard values: a = 17.27, b = 237.7
 function calculateDewPoint(temp, rh) {
-  if (temp === null || temp === undefined || rh === null || rh === undefined || rh <= 0) return temp;
-  const a = 17.27;
-  const b = 237.7;
-  const alpha = ((a * temp) / (b + temp)) + Math.log(rh / 100);
-  const dewPoint = (b * alpha) / (a - alpha);
-  return parseFloat(dewPoint.toFixed(1));
+  return calcDewPoint(temp, rh);
 }
 
-// Helper for VPD (Déficit de Presión de Vapor) in kPa:
-// Es = 0.6108 * exp((17.27 * T) / (T + 237.3))
-// Ea = Es * (RH / 100)
-// VPD = Es - Ea
 function calculateVPD(temp, rh) {
-  if (temp === null || temp === undefined || rh === null || rh === undefined) return 0;
-  const Es = 0.6108 * Math.exp((17.27 * temp) / (temp + 237.3));
-  const Ea = Es * (rh / 100);
-  return parseFloat(Math.max(0, Es - Ea).toFixed(2));
+  return calcVPD(temp, rh);
 }
 
 // Agronomic stressors definitions & note strings
@@ -1324,10 +1326,9 @@ function getAggregatedData() {
     const datePicker = $("historical-date-picker");
     let selectedDateStr = datePicker ? datePicker.value : "";
     if (!selectedDateStr) {
-      // Default to latest date in raw data
-      const dates = weatherRawData.map(r => r.date.split("T")[0]);
-      selectedDateStr = dates.reduce((max, d) => d > max ? d : max, dates[0]);
-      if (datePicker) datePicker.value = selectedDateStr;
+      // Default to latest date with non-null temperature
+      selectedDateStr = findLatestValidDay(weatherRawData, "temp_c") || (weatherRawData[weatherRawData.length - 1]?.date || "").split("T")[0];
+      if (datePicker && selectedDateStr) datePicker.value = selectedDateStr;
     }
 
     const filtered = weatherRawData.filter(r => {
@@ -1339,26 +1340,18 @@ function getAggregatedData() {
       return `${y}-${m}-${dateStr}` === selectedDateStr;
     });
 
-    // Produce 24 points (hours 0-23)
+    // Produce 24 points (hours 0-23); missing hours stay null (never fake 0 °C).
     const hoursData = Array.from({ length: 24 }, (_, hour) => {
       const match = filtered.find(r => {
         if (!r.date) return false;
         return new Date(r.date).getHours() === hour;
       });
-      return match || {
-        temp_c: 0,
-        relative_humidity_percentage: 0,
-        soil_temperature_0_to_7cm_c: 0,
-        soil_moisture_0_to_7cm_m3_m3: 0,
-        precip_mm: 0,
-        solar_radiation_w_m2: 0,
-        wind_speed_10m_km_h: 0,
-        et0_fao_evapotranspiration: 0
-      };
+      return match || emptyHourRecord();
     });
 
+    const validHours = hoursData.filter((r) => isFiniteNum(r.temp_c)).length;
     const labels = Array.from({ length: 24 }, (_, i) => `${i}:00`);
-    return { labels, rawRecords: hoursData, mode: 'horario' };
+    return { labels, rawRecords: hoursData, mode: 'horario', coverageNote: formatCoverageNote(validHours, 24) };
 
   } else if (currentGranularity === 'diario') {
     // Group by day YYYY-MM-DD
@@ -1372,32 +1365,32 @@ function getAggregatedData() {
     const sortedDays = Array.from(dailyMap.keys()).sort();
     const dailyRecords = sortedDays.map(day => {
       const records = dailyMap.get(day);
-      const temps = records.map(r => r.temp_c).filter(v => v !== null && v !== undefined);
-      const rhs = records.map(r => r.relative_humidity_percentage).filter(v => v !== null && v !== undefined);
-      const winds = records.map(r => r.wind_speed_10m_km_h).filter(v => v !== null && v !== undefined);
-      const rads = records.map(r => r.solar_radiation_w_m2).filter(v => v !== null && v !== undefined);
-      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3).filter(v => v !== null && v !== undefined);
+      const temps = records.map(r => r.temp_c);
+      const rhs = records.map(r => r.relative_humidity_percentage);
+      const winds = records.map(r => r.wind_speed_10m_km_h);
+      const rads = records.map(r => r.solar_radiation_w_m2);
+      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3);
 
-      const maxTemp = temps.length ? Math.max(...temps) : 0;
-      const minTemp = temps.length ? Math.min(...temps) : 0;
-      const meanTemp = temps.length ? (temps.reduce((s, v) => s + v, 0) / temps.length) : 0;
+      const maxTemp = maxValid(temps);
+      const minTemp = minValid(temps);
+      const meanTemp = meanValid(temps);
 
-      const maxRH = rhs.length ? Math.max(...rhs) : 0;
-      const minRH = rhs.length ? Math.min(...rhs) : 0;
-      const meanRH = rhs.length ? (rhs.reduce((s, v) => s + v, 0) / rhs.length) : 0;
+      const maxRH = maxValid(rhs);
+      const minRH = minValid(rhs);
+      const meanRH = meanValid(rhs);
 
-      const precip = records.reduce((s, r) => s + (r.precip_mm || 0), 0);
-      const maxRad = rads.length ? Math.max(...rads) : 0;
+      const precip = sumValid(records.map(r => r.precip_mm));
+      const maxRad = maxValid(rads);
 
-      const maxWind = winds.length ? Math.max(...winds) : 0;
-      const minWind = winds.length ? Math.min(...winds) : 0;
-      const meanWind = winds.length ? (winds.reduce((s, v) => s + v, 0) / winds.length) : 0;
+      const maxWind = maxValid(winds);
+      const minWind = minValid(winds);
+      const meanWind = meanValid(winds);
 
-      const meanSoil = soils.length ? (soils.reduce((s, v) => s + v, 0) / soils.length) : 0;
+      const meanSoil = meanValid(soils);
 
       // VPD stress calculation inside daily aggregator
       const vpds = records.map(r => calculateVPD(r.temp_c, r.relative_humidity_percentage));
-      const meanVPD = vpds.length ? (vpds.reduce((s, v) => s + v, 0) / vpds.length) : 0;
+      const meanVPD = meanValid(vpds);
 
       return {
         day,
@@ -1435,29 +1428,29 @@ function getAggregatedData() {
     const sortedWeeks = Array.from(weeklyMap.keys()).sort((a, b) => a - b);
     const weeklyRecords = sortedWeeks.map(wIdx => {
       const records = weeklyMap.get(wIdx);
-      const temps = records.map(r => r.temp_c).filter(v => v !== null && v !== undefined);
-      const rhs = records.map(r => r.relative_humidity_percentage).filter(v => v !== null && v !== undefined);
-      const winds = records.map(r => r.wind_speed_10m_km_h).filter(v => v !== null && v !== undefined);
-      const rads = records.map(r => r.solar_radiation_w_m2).filter(v => v !== null && v !== undefined);
-      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3).filter(v => v !== null && v !== undefined);
+      const temps = records.map(r => r.temp_c);
+      const rhs = records.map(r => r.relative_humidity_percentage);
+      const winds = records.map(r => r.wind_speed_10m_km_h);
+      const rads = records.map(r => r.solar_radiation_w_m2);
+      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3);
 
-      const maxTemp = temps.length ? Math.max(...temps) : 0;
-      const minTemp = temps.length ? Math.min(...temps) : 0;
-      const meanTemp = temps.length ? (temps.reduce((s, v) => s + v, 0) / temps.length) : 0;
+      const maxTemp = maxValid(temps);
+      const minTemp = minValid(temps);
+      const meanTemp = meanValid(temps);
 
-      const maxRH = rhs.length ? Math.max(...rhs) : 0;
-      const minRH = rhs.length ? Math.min(...rhs) : 0;
+      const maxRH = maxValid(rhs);
+      const minRH = minValid(rhs);
 
-      const precip = records.reduce((s, r) => s + (r.precip_mm || 0), 0);
-      const maxRad = rads.length ? Math.max(...rads) : 0;
+      const precip = sumValid(records.map(r => r.precip_mm));
+      const maxRad = maxValid(rads);
 
-      const maxWind = winds.length ? Math.max(...winds) : 0;
-      const minWind = winds.length ? Math.min(...winds) : 0;
+      const maxWind = maxValid(winds);
+      const minWind = minValid(winds);
 
-      const meanSoil = soils.length ? (soils.reduce((s, v) => s + v, 0) / soils.length) : 0;
+      const meanSoil = meanValid(soils);
 
       const vpds = records.map(r => calculateVPD(r.temp_c, r.relative_humidity_percentage));
-      const meanVPD = vpds.length ? (vpds.reduce((s, v) => s + v, 0) / vpds.length) : 0;
+      const meanVPD = meanValid(vpds);
 
       return {
         weekIndex,
@@ -1487,87 +1480,59 @@ function renderDynamicKPIs() {
   let kpis = [];
 
   if (data.mode === 'horario') {
-    // Find latest record or active record matching picker
-    const list = data.rawRecords;
-    // Calculate values for "Current hour" (we take the last record from the subset, which would correspond to 23:00 or closest)
-    // To make it dynamic, let's grab the last record in this filtered day that is non-zero, or just the last record.
-    const currentRec = list[list.length - 1] || {};
+    const list = data.rawRecords || [];
+    const currentRec = findLatestValidRecord(list, "temp_c") || {};
+    const stamp = currentRec.date ? currentRec.date.replace("T", " ").slice(0, 16) : "sin dato";
+    const soilPct = isFiniteNum(currentRec.soil_moisture_0_to_7cm_m3_m3) ? currentRec.soil_moisture_0_to_7cm_m3_m3 * 100 : null;
+    const vpdVal = calculateVPD(currentRec.temp_c, currentRec.relative_humidity_percentage);
 
     kpis = [
-      { label: 'Temperatura actual', value: `${(currentRec.temp_c || 0).toFixed(1)} °C`, icon: 'fa-temperature-half', color: 'orange' },
-      { label: 'Humedad Suelo', value: `${((currentRec.soil_moisture_0_to_7cm_m3_m3 || 0) * 100).toFixed(1)} %`, icon: 'fa-droplet', color: 'blue' },
-      { label: 'Viento actual', value: `${(currentRec.wind_speed_10m_km_h || 0).toFixed(1)} km/h`, icon: 'fa-wind', color: 'cyan' },
-      { label: 'Radiación Solar', value: `${(currentRec.solar_radiation_w_m2 || 0).toFixed(0)} W/m²`, icon: 'fa-sun', color: 'yellow' },
-      { label: 'Precipitación', value: `${(currentRec.precip_mm || 0).toFixed(1)} mm`, icon: 'fa-cloud-rain', color: 'indigo' },
-      { label: 'DPV actual', value: `${calculateVPD(currentRec.temp_c, currentRec.relative_humidity_percentage).toFixed(2)} kPa`, icon: 'fa-droplet-slash', color: 'teal' }
+      { label: `Última Temp (${stamp})`, value: fmtMetric(currentRec.temp_c, 1, ' °C'), icon: 'fa-temperature-half', color: 'orange' },
+      { label: 'Humedad Suelo', value: fmtMetric(soilPct, 1, ' %'), icon: 'fa-droplet', color: 'blue' },
+      { label: 'Viento', value: fmtMetric(currentRec.wind_speed_10m_km_h, 1, ' km/h'), icon: 'fa-wind', color: 'cyan' },
+      { label: 'Radiación Solar', value: fmtMetric(currentRec.solar_radiation_w_m2, 0, ' W/m²'), icon: 'fa-sun', color: 'yellow' },
+      { label: 'Precipitación', value: fmtMetric(currentRec.precip_mm, 1, ' mm'), icon: 'fa-cloud-rain', color: 'indigo' },
+      { label: 'DPV', value: fmtMetric(vpdVal, 2, ' kPa'), icon: 'fa-droplet-slash', color: 'teal' }
     ];
   } else if (data.mode === 'diario') {
-    const list = data.records;
-    // Compute average/max stats over the entire list of daily records
-    const maxTemps = list.map(r => r.maxTemp);
-    const minTemps = list.map(r => r.minTemp);
-    const maxTemp = maxTemps.length ? Math.max(...maxTemps) : 0;
-    const minTemp = minTemps.length ? Math.min(...minTemps) : 0;
-
-    const maxRHs = list.map(r => r.maxRH);
-    const minRHs = list.map(r => r.minRH);
-    const maxRH = maxRHs.length ? Math.max(...maxRHs) : 0;
-    const minRH = minRHs.length ? Math.min(...minRHs) : 0;
-
-    const maxRads = list.map(r => r.maxRad);
-    const maxRad = maxRads.length ? Math.max(...maxRads) : 0;
-
-    const totalPrecip = list.reduce((s, r) => s + r.precip, 0);
-
-    const maxWinds = list.map(r => r.maxWind);
-    const minWinds = list.map(r => r.minWind);
-    const maxWind = maxWinds.length ? Math.max(...maxWinds) : 0;
-    const minWind = minWinds.length ? Math.min(...minWinds) : 0;
-
-    const meanVPDs = list.map(r => r.meanVPD);
-    const avgVPD = meanVPDs.length ? (meanVPDs.reduce((s, v) => s + v, 0) / meanVPDs.length) : 0;
+    const list = data.records || [];
+    const maxTemp = maxValid(list.map(r => r.maxTemp));
+    const minTemp = minValid(list.map(r => r.minTemp));
+    const maxRH = maxValid(list.map(r => r.maxRH));
+    const minRH = minValid(list.map(r => r.minRH));
+    const maxRad = maxValid(list.map(r => r.maxRad));
+    const totalPrecip = sumValid(list.map(r => r.precip));
+    const maxWind = maxValid(list.map(r => r.maxWind));
+    const minWind = minValid(list.map(r => r.minWind));
+    const avgVPD = meanValid(list.map(r => r.meanVPD));
 
     kpis = [
-      { label: 'Temp Máx / Mín', value: `${maxTemp.toFixed(1)}°C / ${minTemp.toFixed(1)}°C`, icon: 'fa-temperature-half', color: 'orange' },
-      { label: 'HR Máx / Mín', value: `${maxRH.toFixed(0)}% / ${minRH.toFixed(0)}%`, icon: 'fa-droplet', color: 'blue' },
-      { label: 'Radiación Máx', value: `${maxRad.toFixed(0)} W/m²`, icon: 'fa-sun', color: 'yellow' },
-      { label: 'Precipitación Acum.', value: `${totalPrecip.toFixed(1)} mm`, icon: 'fa-cloud-showers-water', color: 'indigo' },
-      { label: 'Viento Máx / Mín', value: `${maxWind.toFixed(1)} / ${minWind.toFixed(1)} km/h`, icon: 'fa-wind', color: 'cyan' },
-      { label: 'DPV Promedio', value: `${avgVPD.toFixed(2)} kPa`, icon: 'fa-droplet-slash', color: 'teal' }
+      { label: 'Temp Máx / Mín', value: `${fmtMetric(maxTemp, 1, '°C')} / ${fmtMetric(minTemp, 1, '°C')}`, icon: 'fa-temperature-half', color: 'orange' },
+      { label: 'HR Máx / Mín', value: `${fmtMetric(maxRH, 0, '%')} / ${fmtMetric(minRH, 0, '%')}`, icon: 'fa-droplet', color: 'blue' },
+      { label: 'Radiación Máx', value: fmtMetric(maxRad, 0, ' W/m²'), icon: 'fa-sun', color: 'yellow' },
+      { label: 'Precipitación Acum.', value: fmtMetric(totalPrecip, 1, ' mm'), icon: 'fa-cloud-showers-water', color: 'indigo' },
+      { label: 'Viento Máx / Mín', value: `${fmtMetric(maxWind, 1)} / ${fmtMetric(minWind, 1, ' km/h')}`, icon: 'fa-wind', color: 'cyan' },
+      { label: 'DPV Promedio', value: fmtMetric(avgVPD, 2, ' kPa'), icon: 'fa-droplet-slash', color: 'teal' }
     ];
   } else {
-    // Semanal
-    const list = data.records;
-    const maxTemps = list.map(r => r.maxTemp);
-    const minTemps = list.map(r => r.minTemp);
-    const maxTempProm = maxTemps.length ? (maxTemps.reduce((s, v) => s + v, 0) / maxTemps.length) : 0;
-    const minTempProm = minTemps.length ? (minTemps.reduce((s, v) => s + v, 0) / minTemps.length) : 0;
-
-    const maxRHs = list.map(r => r.maxRH);
-    const minRHs = list.map(r => r.minRH);
-    const maxRHProm = maxRHs.length ? (maxRHs.reduce((s, v) => s + v, 0) / maxRHs.length) : 0;
-    const minRHProm = minRHs.length ? (minRHs.reduce((s, v) => s + v, 0) / minRHs.length) : 0;
-
-    const maxRads = list.map(r => r.maxRad);
-    const maxRadHist = maxRads.length ? Math.max(...maxRads) : 0;
-
-    const totalPrecip = list.reduce((s, r) => s + r.precip, 0);
-
-    const maxWinds = list.map(r => r.maxWind);
-    const minWinds = list.map(r => r.minWind);
-    const maxWindProm = maxWinds.length ? (maxWinds.reduce((s, v) => s + v, 0) / maxWinds.length) : 0;
-    const minWindProm = minWinds.length ? (minWinds.reduce((s, v) => s + v, 0) / minWinds.length) : 0;
-
-    const meanVPDs = list.map(r => r.meanVPD);
-    const avgVPD = meanVPDs.length ? (meanVPDs.reduce((s, v) => s + v, 0) / meanVPDs.length) : 0;
+    const list = data.records || [];
+    const maxTempProm = meanValid(list.map(r => r.maxTemp));
+    const minTempProm = meanValid(list.map(r => r.minTemp));
+    const maxRHProm = meanValid(list.map(r => r.maxRH));
+    const minRHProm = meanValid(list.map(r => r.minRH));
+    const maxRadHist = maxValid(list.map(r => r.maxRad));
+    const totalPrecip = sumValid(list.map(r => r.precip));
+    const maxWindProm = meanValid(list.map(r => r.maxWind));
+    const minWindProm = meanValid(list.map(r => r.minWind));
+    const avgVPD = meanValid(list.map(r => r.meanVPD));
 
     kpis = [
-      { label: 'Temp Máx/Mín Prom.', value: `${maxTempProm.toFixed(1)}°C / ${minTempProm.toFixed(1)}°C`, icon: 'fa-temperature-half', color: 'orange' },
-      { label: 'HR Máx/Mín Prom.', value: `${maxRHProm.toFixed(0)}% / ${minRHProm.toFixed(0)}%`, icon: 'fa-droplet', color: 'blue' },
-      { label: 'Radiación Máx Hist.', value: `${maxRadHist.toFixed(0)} W/m²`, icon: 'fa-sun', color: 'yellow' },
-      { label: 'Precipitación Acum.', value: `${totalPrecip.toFixed(1)} mm`, icon: 'fa-cloud-showers-water', color: 'indigo' },
-      { label: 'Viento Prom. Máx/Mín', value: `${maxWindProm.toFixed(1)} / ${minWindProm.toFixed(1)} km/h`, icon: 'fa-wind', color: 'cyan' },
-      { label: 'DPV Promedio Sem.', value: `${avgVPD.toFixed(2)} kPa`, icon: 'fa-droplet-slash', color: 'teal' }
+      { label: 'Temp Máx/Mín Prom.', value: `${fmtMetric(maxTempProm, 1, '°C')} / ${fmtMetric(minTempProm, 1, '°C')}`, icon: 'fa-temperature-half', color: 'orange' },
+      { label: 'HR Máx/Mín Prom.', value: `${fmtMetric(maxRHProm, 0, '%')} / ${fmtMetric(minRHProm, 0, '%')}`, icon: 'fa-droplet', color: 'blue' },
+      { label: 'Radiación Máx Hist.', value: fmtMetric(maxRadHist, 0, ' W/m²'), icon: 'fa-sun', color: 'yellow' },
+      { label: 'Precipitación Acum.', value: fmtMetric(totalPrecip, 1, ' mm'), icon: 'fa-cloud-showers-water', color: 'indigo' },
+      { label: 'Viento Prom. Máx/Mín', value: `${fmtMetric(maxWindProm, 1)} / ${fmtMetric(minWindProm, 1, ' km/h')}`, icon: 'fa-wind', color: 'cyan' },
+      { label: 'DPV Promedio Sem.', value: fmtMetric(avgVPD, 2, ' kPa'), icon: 'fa-droplet-slash', color: 'teal' }
     ];
   }
 
@@ -1622,7 +1587,7 @@ function drawTopWeatherChart() {
     } else if (currentWeatherVariable === 'humidity') {
       datasets = [
         { label: 'Humedad Relativa (%)', data: recs.map(r => r.relative_humidity_percentage), borderColor: '#06b6d4', tension: 0.3, borderWidth: 2 },
-        { label: 'Humedad del Suelo (0-7cm %)', data: recs.map(r => (r.soil_moisture_0_to_7cm_m3_m3 || 0) * 100), borderColor: '#2563eb', tension: 0.3, borderWidth: 2 }
+        { label: 'Humedad del Suelo (0-7cm %)', data: recs.map(r => isFiniteNum(r.soil_moisture_0_to_7cm_m3_m3) ? r.soil_moisture_0_to_7cm_m3_m3 * 100 : null), borderColor: '#2563eb', tension: 0.3, borderWidth: 2, spanGaps: false }
       ];
     } else if (currentWeatherVariable === 'water') {
       datasets = [
@@ -1656,7 +1621,7 @@ function drawTopWeatherChart() {
       datasets = [
         { label: 'HR Máxima Diario (%)', data: recs.map(r => r.maxRH), borderColor: '#0d9488', tension: 0.3 },
         { label: 'HR Mínima Diario (%)', data: recs.map(r => r.minRH), borderColor: '#06b6d4', tension: 0.3, borderDash: [3, 3] },
-        { label: 'Humedad Suelo Media (%)', data: recs.map(r => (r.meanSoil || 0) * 100), borderColor: '#2563eb', tension: 0.3 }
+        { label: 'Humedad Suelo Media (%)', data: recs.map(r => isFiniteNum(r.meanSoil) ? r.meanSoil * 100 : null), borderColor: '#2563eb', tension: 0.3, spanGaps: false }
       ];
     } else if (currentWeatherVariable === 'water') {
       datasets = [
@@ -1691,7 +1656,7 @@ function drawTopWeatherChart() {
       datasets = [
         { label: 'HR Máxima Promedio Semanal (%)', data: recs.map(r => r.maxRH), borderColor: '#0d9488', tension: 0.3 },
         { label: 'HR Mínima Promedio Semanal (%)', data: recs.map(r => r.minRH), borderColor: '#06b6d4', tension: 0.3, borderDash: [3, 3] },
-        { label: 'Humedad Suelo Semanal (%)', data: recs.map(r => (r.meanSoil || 0) * 100), borderColor: '#2563eb', tension: 0.3 }
+        { label: 'Humedad Suelo Semanal (%)', data: recs.map(r => isFiniteNum(r.meanSoil) ? r.meanSoil * 100 : null), borderColor: '#2563eb', tension: 0.3, spanGaps: false }
       ];
     } else if (currentWeatherVariable === 'water') {
       datasets = [
@@ -1773,14 +1738,17 @@ function drawBottomWeatherChart() {
 
     sortedWeeks.forEach(w => {
       const list = weeklyMap.get(w);
-      const wET0 = list.reduce((s, r) => s + (r.et0_fao_evapotranspiration || 0), 0);
-      const wPrecip = list.reduce((s, r) => s + (r.precip_mm || 0), 0);
-      et0s.push(parseFloat(wET0.toFixed(1)));
-      precips.push(parseFloat(wPrecip.toFixed(1)));
+      const wET0 = sumValid(list.map(r => r.et0_fao_evapotranspiration));
+      const wPrecip = sumValid(list.map(r => r.precip_mm));
+      et0s.push(wET0 === null ? null : parseFloat(wET0.toFixed(1)));
+      precips.push(wPrecip === null ? null : parseFloat(wPrecip.toFixed(1)));
 
-      const diff = wPrecip - wET0;
-      accDeficit += diff;
-      deficits.push(parseFloat(accDeficit.toFixed(1)));
+      if (wPrecip !== null && wET0 !== null) {
+        accDeficit += (wPrecip - wET0);
+        deficits.push(parseFloat(accDeficit.toFixed(1)));
+      } else {
+        deficits.push(null);
+      }
     });
 
     datasets = [
@@ -2056,12 +2024,13 @@ async function loadWeather() {
       return;
     }
 
-    // Fijar selector de día histórico al último día con datos (elimina fecha fija 2026-06-19).
+    // Fijar selector de día histórico al último día con temperatura no nula.
     const picker = $("historical-date-picker");
     if (picker) {
-      const days = [...new Set(weatherRawData.map((r) => r.date.split("T")[0]).filter(Boolean))].sort();
-      if (days.length && (!picker.value || !days.includes(picker.value))) {
-        picker.value = days[days.length - 1];
+      const latestDay = findLatestValidDay(weatherRawData, "temp_c");
+      const validDays = [...new Set(weatherRawData.filter((r) => isFiniteNum(r.temp_c)).map((r) => r.date.split("T")[0]).filter(Boolean))];
+      if (latestDay && (!picker.value || !validDays.includes(picker.value))) {
+        picker.value = latestDay;
       }
     }
 
@@ -2099,27 +2068,32 @@ async function loadWeather() {
     // Frost hours: sum of hours where temp < 0°C
     const frostHours = weatherRawData.filter(r => r.temp_c !== null && r.temp_c < 0).length;
 
-    // ET0 accumulation: sum of et0_fao_evapotranspiration
-    const et0Accum = weatherRawData.reduce((s, r) => s + (r.et0_fao_evapotranspiration || 0), 0);
+    // ET0 accumulation: sum only finite values
+    const et0Accum = sumValid(weatherRawData.map(r => r.et0_fao_evapotranspiration));
 
     // Net Water Balance: sum of precip_mm - sum of et0_fao_evapotranspiration
-    const totalPrecip = weatherRawData.reduce((s, r) => s + (r.precip_mm || 0), 0);
-    const netWaterBalance = totalPrecip - et0Accum;
+    const totalPrecip = sumValid(weatherRawData.map(r => r.precip_mm));
+    const netWaterBalance = totalPrecip !== null && et0Accum !== null ? totalPrecip - et0Accum : null;
+    const validHoursTotal = weatherRawData.filter((r) => isFiniteNum(r.temp_c)).length;
+    const covNote = formatCoverageNote(validHoursTotal, weatherRawData.length);
+    const covSuffix = covNote ? ` (${covNote})` : "";
 
     // Bind Elements
     const bindText = (id, val) => {
       const el = $(id);
       if (el) el.textContent = val;
     };
-    bindText("val-gdd", `${totalGDD.toFixed(1)} GD`);
-    bindText("val-chill", `${chillHours} horas`);
-    bindText("val-thermal", `${heatStressHours} horas`);
-    bindText("val-dpv", `${vpdStressHours} horas`);
-    bindText("val-frost", `${frostHours} horas`);
-    bindText("val-et0", `${et0Accum.toFixed(1)} mm`);
+    bindText("val-gdd", `${totalGDD.toFixed(1)} GD${covSuffix}`);
+    bindText("val-chill", `${chillHours} horas${covSuffix}`);
+    bindText("val-thermal", `${heatStressHours} horas${covSuffix}`);
+    bindText("val-dpv", `${vpdStressHours} horas${covSuffix}`);
+    bindText("val-frost", `${frostHours} horas${covSuffix}`);
+    bindText("val-et0", `${fmtMetric(et0Accum, 1, " mm")}${covSuffix}`);
 
     // Update agronomic notes with actual balance deficit
-    weatherNotesData.balance.text = `El déficit hídrico neto acumulado de esta campaña es de ${netWaterBalance.toFixed(1)} mm. Se aconseja ajustar la telemetría del sistema de riego por goteo para compensar la alta evapotranspiración de esta semana.`;
+    weatherNotesData.balance.text = netWaterBalance !== null
+      ? `El déficit hídrico neto acumulado de esta campaña es de ${netWaterBalance.toFixed(1)} mm${covSuffix}.`
+      : "No hay suficientes datos de precipitación o ET0 para estimar el balance hídrico.";
 
     // If active field changed, reset selectors to default or setup event listeners first time
     if (activeFieldId !== fid) {
@@ -2134,12 +2108,11 @@ async function loadWeather() {
       const selectBottom = $("bottom-chart-filter-select");
       if (selectBottom) selectBottom.value = "water_balance";
 
-      // Set historical date picker to default (latest date in the dataset)
+      // Set historical date picker to latest day with non-null temperature
       const datePicker = $("historical-date-picker");
       if (datePicker && weatherRawData.length) {
-        const dates = weatherRawData.map(r => r.date.split("T")[0]);
-        const latestDate = dates.reduce((max, d) => d > max ? d : max, dates[0]);
-        datePicker.value = latestDate;
+        const latestDate = findLatestValidDay(weatherRawData, "temp_c");
+        if (latestDate) datePicker.value = latestDate;
       }
 
       // Bind listeners only once or when field is changed
