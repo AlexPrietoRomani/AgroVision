@@ -70,6 +70,10 @@ export function apiUrl(path) {
   return buildApiUrl(path, getConfiguredApiBase());
 }
 
+export const BACKEND_RETRY_DELAYS_MS = [
+  2000, 4000, 6000, 8000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000,
+];
+
 /**
  * Returns a user-facing error message for network or CORS failures.
  * @param {unknown} _err

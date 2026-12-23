@@ -282,6 +282,7 @@ def test_prompt_con_fecha_y_reglas(chat: SimpleNamespace) -> None:
     prompt = chat.payloads[0]["messages"][0]["content"]
     assert dt.date.today().isoformat() in prompt
     assert "mostrar_" in prompt and "dosis" in prompt and "hipótesis" in prompt
+    assert "no se evaluó" in prompt
 
 
 class _Today(dt.date):

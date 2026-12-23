@@ -19,6 +19,8 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 - **Persistencia climática horaria:** historial de 13 variables del clima guardadas en base de datos (Open-Meteo)
 - **Perfiles y sesión:** gestión de preferencias y modos de sesión (efímera, guardada temporal y compartida read-only)
 - **Asistente RAG acotado:** chat conversacional con el proveedor de LLM que elijas (Groq, Google u OpenRouter) contextualizado por la parcela activa; muestra gráficas, tablas y mapa con datos reales de la BD
+- **Alertas agronómicas:** caída de índices de vegetación y riesgo de helada a 7 días, con umbrales configurables, en la página principal y en el chat
+- **Modo demo:** prueba la app sin llaves (`/#demo`) con datos ficticios que no salen del navegador
 - **Explorador de Datos:** consultas SQL directas a tablas de Supabase + diagrama ER interactivo
 - **Reproceso:** recálculo de índices espectrales y clima por parcela
 - **Telemetría:** visor de eventos de sesión (memoria o BD)
@@ -27,9 +29,9 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 ###  En desarrollo
 - **Conteo por dron:** modelo `agrovision-plantcount` (AGPL-3.0) — cola/worker listos, pendiente publicación del modelo en Hugging Face Hub
 
-> **Próximas mejoras:** alertas automatizadas, exportación de reportes PDF/CSV.
+> **Próximas mejoras:** envío de alertas por correo o mensajería, exportación de reportes PDF/CSV.
 
-## Módulos (8)
+## Módulos (9)
 
 | Módulo | Estado | Descripción |
 |--------|--------|-------------|
@@ -37,6 +39,7 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 | **Creación de Parcelas** | ✅ | Dibujo de polígonos (EPSG:4326) con Leaflet-draw |
 | **Teledetección** | ✅ | Sentinel-2, 5 índices espectrales + clima |
 | **Conteo por Dron** |  | Modelo YOLO/RF-DETR — pendiente publicación |
+| **Alertas agronómicas** | ✅ | Caída de índices y riesgo de helada a 7 días (`GET /api/alerts`); clima de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, API gratuita solo para uso no comercial) |
 | **Asistente Agéntico** | ✅ | Chat RAG (Groq, Google u OpenRouter): gráficas, tablas y mapa como herramientas |
 | **Explorador de Datos** | ✅ | Consultas SQL directas + diagrama ER interactivo |
 | **Credenciales** | ✅ | BYOK efímero (Supabase, Copernicus, proveedor de LLM) |

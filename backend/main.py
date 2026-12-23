@@ -43,6 +43,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.api.alerts import router as alerts_router
 from backend.api.chat import router as chat_router
 from backend.api.count import router as count_router
 from backend.api.credentials import router as credentials_router
@@ -170,6 +171,7 @@ def create_app() -> FastAPI:
     app.include_router(ndvi_router)  # Teledetección NDVI (legacy)
     app.include_router(vegetation_router)  # Índices espectrales (Fase 13)
     app.include_router(weather_router)  # Clima
+    app.include_router(alerts_router)  # Alertas agronómicas (Fase 14)
     app.include_router(chat_router)  # Asistente Agéntico (RAG)
     app.include_router(profiles_router)  # Perfiles de usuario (Fase 15)
     app.include_router(credentials_router)  # Presencia de .env (dev)

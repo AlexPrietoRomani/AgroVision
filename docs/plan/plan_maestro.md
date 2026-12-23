@@ -412,7 +412,7 @@ La persistencia detallada se documenta en `docs/db/diseno_db.md`.
 ---
 
 ### Fase 13 — Despliegue Dual: Amplify (UI) y Hugging Face (API + UI)
-- **Estado:** [ ] Pendiente.
+- **Estado:** [/] Código en `main` (PR #7, 2026-12-22); falta publicar en el Space y crear la app en AWS.
 - **Macro-objetivo:** Servir la UI desde Amplify contra el Space sin romper el despliegue actual.
 - **Sub fases:** SF13.1 — URL de API configurable; SF13.2 — Backend multi-origen.
 - **Detalle, AC y tests:** [`fases/F13-despliegue-amplify-y-huggingface.md`](../task/fases/F13-despliegue-amplify-y-huggingface.md).
@@ -420,7 +420,7 @@ La persistencia detallada se documenta en `docs/db/diseno_db.md`.
 ---
 
 ### Fase 14 — Diseño Móvil, Modo Demo y Alertas
-- **Estado:** [ ] Pendiente.
+- **Estado:** [X] Verificada en local con proveedores y clima reales (2026-12-22).
 - **Macro-objetivo:** Uso desde el teléfono, prueba sin llaves y avisos de NDVI y helada.
 - **Sub fases:** SF14.1 — Diseño móvil y accesibilidad; SF14.2 — Modo demo sin llaves; SF14.3 — Alertas agronómicas.
 - **Detalle, AC y tests:** [`fases/F14-movil-demo-y-alertas.md`](../task/fases/F14-movil-demo-y-alertas.md).

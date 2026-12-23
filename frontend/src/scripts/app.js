@@ -7,7 +7,26 @@ import { renderMarkdown } from "./markdown.js";
 import { createArtifactRenderer } from "./artifacts.js";
 import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
-import { apiUrl, describeNetworkError } from "./api.js";
+import { apiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
+import { createDemoResponder } from "./demo.js";
+import { loadThresholds, saveThresholds, clampThresholds, classifyAlertsState } from "./alerts.js";
+import {
+  isFiniteNum,
+  calcDewPoint,
+  calcVPD,
+  sumValid,
+  meanValid,
+  minValid,
+  maxValid,
+  fmtMetric,
+  findLatestValidRecord,
+  findLatestValidDay,
+  formatCoverageNote,
+  emptyHourRecord,
+  toLocalDay,
+  toLocalHour,
+  toLocalStamp,
+} from "./weather.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -19,6 +38,45 @@ let chartResumen = null, chartSatelite = null, chartWeather = null, chartAnalysi
 let sessionId = loadOrCreateSessionId(typeof localStorage !== "undefined" ? localStorage : null);
 let backendOk = false;
 let appEnv = "development";
+let isDemoMode = false;
+let demoResponder = null;
+let modeEpoch = 0;
+let preDemoSnapshot = null;
+const DEFAULT_TITLE = document.title;
+
+function snapshotLocalStorage() {
+  const copy = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k !== null) copy[k] = localStorage.getItem(k);
+    }
+  } catch {}
+  return copy;
+}
+
+function restoreLocalStorage(snapshot) {
+  try {
+    localStorage.clear();
+    if (snapshot) {
+      for (const [k, v] of Object.entries(snapshot)) {
+        if (v !== null) localStorage.setItem(k, v);
+      }
+    }
+  } catch {}
+}
+
+function safeStorageSet(key, value) {
+  if (isDemoMode) return;
+  try { localStorage.setItem(key, value); } catch {}
+}
+
+async function apiFetch(path, opts = {}) {
+  if (isDemoMode && demoResponder) {
+    return demoResponder(path, opts);
+  }
+  return fetch(apiUrl(path), opts);
+}
 
 const VALID_INDICES = ["ndvi", "evi", "savi", "ndwi", "ndre"];
 const INDEX_LABELS = { ndvi: "NDVI", evi: "EVI", savi: "SAVI", ndwi: "NDWI", ndre: "NDRE" };
@@ -104,7 +162,7 @@ function updateStatus() {
     dot.className = "relative inline-flex rounded-full h-2 w-2 bg-red-500";
     return;
   }
-  fetch(apiUrl("/credentials/status"), { headers: authHeaders() })
+  apiFetch("/credentials/status", { headers: authHeaders() })
     .then((r) => r.ok ? r.json() : null)
     .then((s) => {
       if (!s) {
@@ -136,8 +194,9 @@ function updateStatus() {
 
 // ===== Telemetría (Fase 9) =====
 function track(action, meta = {}) {
+  if (isDemoMode) return;
   try {
-    fetch(apiUrl("/events"), {
+    apiFetch("/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, meta, session_id: sessionId, ts: new Date().toISOString() }),
@@ -151,7 +210,7 @@ window.addEventListener("unhandledrejection", (e) => track("js_error", { message
 
 async function api(path, opts = {}) {
   try {
-    const res = await fetch(apiUrl(path), {
+    const res = await apiFetch(path, {
       ...opts,
       headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...authHeaders(), ...(opts.headers || {}) },
     });
@@ -204,7 +263,7 @@ function renderActiveIndexBadges(indices) {
     const isActive = selected.has(index);
     const badgeClass = isActive
       ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-      : "bg-stone-100 text-stone-400 border-stone-200";
+      : "bg-stone-100 text-stone-600 border-stone-200";
     const icon = isActive ? "fa-circle-check" : "fa-circle";
     return `<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border ${badgeClass}" title="${isActive ? "Variable activa" : "Variable no activa"}"><i class="fa-solid ${icon} text-[9px]"></i>${INDEX_LABELS[index]}</span>`;
   }).join("");
@@ -257,14 +316,35 @@ function showSection2Chat() {
   loadChatHistory();
 }
 
+function setMobileView(view) {
+  document.body.dataset.mobileView = view;
+  const drawer = $("mobile-modules-drawer");
+  const modBtn = $("btn-mobile-modules");
+  if (drawer) drawer.classList.add("hidden");
+  if (modBtn) modBtn.setAttribute("aria-expanded", "false");
+  if (view === "map" && map) setTimeout(() => map.invalidateSize(), 60);
+  if (view === "chat") loadChatHistory();
+}
+
 function switchTab(id) {
   document.querySelectorAll(".tab-content").forEach((s) => s.classList.remove("active"));
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("nav-btn-active"));
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.remove("nav-btn-active");
+    b.setAttribute("aria-selected", "false");
+  });
   const sec = $(id); if (!sec) return;
   sec.classList.add("active");
 
   // Mantener seleccionada la opción correcta del menú lateral
-  document.querySelector(`.nav-btn[data-tab="${id}"]`)?.classList.add("nav-btn-active");
+  const activeBtn = document.querySelector(`.nav-btn[data-tab="${id}"]`);
+  if (activeBtn) {
+    activeBtn.classList.add("nav-btn-active");
+    activeBtn.setAttribute("aria-selected", "true");
+  }
+
+  if (window.innerWidth < 1024) {
+    setMobileView(id === "tab-resumen" ? "map" : "module");
+  }
 
   if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   track("nav", { tab: id });
@@ -490,7 +570,7 @@ function renderFloatingParcels() {
           </div>
         `;
       }).join("")
-    : '<div class="text-xs text-stone-500 py-2">Sin parcelas aún.</div>';
+    : '<div class="text-xs text-stone-300 py-2">Sin parcelas aún.</div>';
 
   // Actualizar el botón principal y el estado en el widget
   const activeParcel = parcels.find(p => p.id === activeId);
@@ -537,7 +617,7 @@ async function refreshParcels() {
   if ($("parcelas-list")) {
     $("parcelas-list").innerHTML = parcels.length
       ? parcels.map((p) => `<li data-pid="${esc(p.id)}" title="Ir a la parcela" class="flex items-center justify-between bg-stone-50 border border-stone-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-stone-100"><span class="font-semibold text-stone-700 text-[11px]"><i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i>${esc(p.name)}</span><i class="fa-solid fa-crosshairs text-stone-400"></i></li>`).join("")
-      : '<li class="text-stone-500">Sin parcelas aún.</li>';
+      : '<li class="text-stone-600">Sin parcelas aún.</li>';
   }
 
   renderFloatingParcels();
@@ -840,8 +920,160 @@ if ($("floating-parcelas-list")) {
 }
 
 // ===== Resumen KPIs y Gráfico NDVI =====
+let alertThresholds = loadThresholds(typeof localStorage !== "undefined" ? localStorage : null);
+
+function syncAlertThresholdInputs() {
+  if ($("alert-drop-pct")) $("alert-drop-pct").value = String(alertThresholds.drop_pct);
+  if ($("alert-frost-c")) $("alert-frost-c").value = String(alertThresholds.frost_c);
+}
+
+function renderAlertsPanel(payload) {
+  const container = $("alerts-content");
+  const countEl = $("alerts-count");
+  if (!container || !countEl) return;
+
+  const alerts = Array.isArray(payload?.alerts) ? payload.alerts : [];
+  const notEvaluated = Array.isArray(payload?.not_evaluated) ? payload.not_evaluated : [];
+  const error = payload?.error || null;
+  const state = classifyAlertsState({ alerts, not_evaluated: notEvaluated, error });
+
+  countEl.textContent = String(alerts.length);
+  countEl.className =
+    alerts.length > 0
+      ? "px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300 text-[11px] font-bold"
+      : "px-2 py-0.5 rounded-full bg-stone-200 text-stone-900 text-[11px] font-bold";
+
+  const quickBtn = $("alerts-quick-badge");
+  const quickText = $("alerts-quick-text");
+  if (quickBtn && quickText) {
+    if (state === "error") {
+      quickText.textContent = "Alertas: error";
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-red-900 text-white border border-red-700 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    } else if (state === "has_alerts") {
+      const extra = notEvaluated.length ? ` · ${notEvaluated.length} pend.` : "";
+      quickText.textContent = `${alerts.length} alerta${alerts.length === 1 ? "" : "s"}${extra}`;
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-red-900 text-white border border-red-700 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    } else if (state === "pending_only") {
+      quickText.textContent = `${notEvaluated.length} sin evaluar`;
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-amber-400 text-stone-950 border border-amber-500 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    } else {
+      quickText.textContent = "Sin alertas";
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-emerald-900 text-white border border-emerald-700 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    }
+  }
+
+  if (state === "error") {
+    container.innerHTML = `<div class="rounded-lg border border-red-300 bg-red-50 text-red-900 p-2.5 flex items-center justify-between gap-2 text-[11px]">
+      <span><i class="fa-solid fa-circle-xmark mr-1" aria-hidden="true"></i>Error al consultar alertas: ${esc(error)}</span>
+      <button type="button" id="btn-retry-alerts" class="px-2 py-1 rounded bg-red-900 text-white font-bold shrink-0">Reintentar</button>
+    </div>`;
+    $("btn-retry-alerts")?.addEventListener("click", () => loadAlerts());
+    return;
+  }
+
+  if (state === "clean") {
+    container.innerHTML = `<p class="text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-2 text-[11px] font-medium"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Sin alertas activas.</p>`;
+    return;
+  }
+
+  const parts = [];
+  if (alerts.length > 0) {
+    parts.push(
+      alerts
+        .map((a) => {
+          const isHigh = a.severity === "alta";
+          const badgeClass = isHigh
+            ? "bg-red-100 text-red-900 border-red-300"
+            : "bg-amber-100 text-amber-950 border-amber-300";
+          const icon = isHigh ? "fa-circle-exclamation" : "fa-triangle-exclamation";
+          const sevLabel = isHigh ? "Alta" : "Media";
+          const unit = a.unit ? ` ${esc(a.unit)}` : "";
+          const refText = a.reference != null ? ` · Ref: ${esc(a.reference)}${unit}` : "";
+          return `<article class="rounded-lg border border-stone-200 bg-stone-50 p-2.5 flex flex-col gap-1">
+            <div class="flex flex-wrap items-center gap-2 text-[11px]">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-bold ${badgeClass}"><i class="fa-solid ${icon}" aria-hidden="true"></i>${sevLabel}</span>
+              <button type="button" data-alert-field-id="${esc(a.field_id)}" class="font-bold text-emerald-800 hover:text-emerald-900 underline text-left">${esc(a.field_name)}</button>
+              <span class="text-stone-600 ml-auto">${esc(a.date)}</span>
+            </div>
+            <p class="text-[11px] text-stone-900"><strong>${esc(a.variable)}:</strong> ${esc(a.value)}${unit} (umbral: ${esc(a.threshold)}${unit}${refText})</p>
+            <p class="text-[11px] text-stone-700">${esc(a.message)}</p>
+          </article>`;
+        })
+        .join(""),
+    );
+  } else {
+    parts.push(
+      `<p class="text-stone-800 bg-stone-100 border border-stone-200 rounded-lg px-2.5 py-2 text-[11px]"><i class="fa-solid fa-clock mr-1" aria-hidden="true"></i>Sin alertas emitidas, pero hay evaluaciones pendientes.</p>`,
+    );
+  }
+
+  if (notEvaluated.length > 0) {
+    parts.push(
+      `<div class="rounded-lg border border-stone-300 bg-stone-50 p-2.5 space-y-1">
+        <p class="text-[11px] font-bold text-stone-800">No evaluadas (${notEvaluated.length})</p>
+        <ul class="list-disc list-inside space-y-0.5 text-[11px] text-stone-700">
+          ${notEvaluated.map((item) => `<li><strong>${esc(item.field_name)}</strong>: ${esc(item.reason)}</li>`).join("")}
+        </ul>
+      </div>`,
+    );
+  }
+
+  container.innerHTML = parts.join("");
+  container.querySelectorAll("[data-alert-field-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fid = btn.dataset.alertFieldId;
+      selectParcel(fid);
+      highlightParcelsOnMap([fid]);
+    });
+  });
+}
+
+async function loadAlerts() {
+  const container = $("alerts-content");
+  if (!container) return;
+  const epochAtStart = modeEpoch;
+  syncAlertThresholdInputs();
+  const q = new URLSearchParams({
+    drop_pct: String(alertThresholds.drop_pct),
+    frost_c: String(alertThresholds.frost_c),
+  });
+  try {
+    const r = await api(`/alerts?${q.toString()}`);
+    if (epochAtStart !== modeEpoch) return;
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      if (epochAtStart !== modeEpoch) return;
+      renderAlertsPanel({ error: err.detail || `HTTP ${r.status}` });
+      return;
+    }
+    const data = await r.json();
+    if (epochAtStart !== modeEpoch) return;
+    renderAlertsPanel(data);
+  } catch (e) {
+    if (epochAtStart !== modeEpoch) return;
+    renderAlertsPanel({ error: describeNetworkError(e) });
+  }
+}
+
+$("alerts-quick-badge")?.addEventListener("click", () => {
+  $("alerts-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+$("alerts-thresholds-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  alertThresholds = clampThresholds({
+    drop_pct: $("alert-drop-pct")?.value,
+    frost_c: $("alert-frost-c")?.value,
+  });
+  if (!isDemoMode) {
+    saveThresholds(typeof localStorage !== "undefined" ? localStorage : null, alertThresholds);
+  }
+  loadAlerts();
+});
+
 async function loadResumen() {
   renderFloatingParcels();
+  await loadAlerts();
 }
 
 // ===== Teledetección (GIS + Heatmap + Índices) =====
@@ -917,7 +1149,7 @@ $("btn-heatmap").addEventListener("click", async () => {
   if (!fid) return notify("Selecciona una parcela", "");
   const idx = currentIndex;
   track("heatmap", { field_id: fid, index: idx });
-  $("heatmap-box").innerHTML = '<span class="text-xs text-stone-500">Generando…</span>';
+  $("heatmap-box").innerHTML = '<span class="text-xs text-stone-700">Generando…</span>';
   try {
     const r = await api("/vegetation/" + idx + "/raster", { method: "POST", body: JSON.stringify({ field_id: fid }) });
     if (r.ok) { const url = URL.createObjectURL(await r.blob()); $("heatmap-box").innerHTML = `<img src="${url}" class="max-w-full rounded shadow" />`; }
@@ -939,23 +1171,11 @@ let chartWaterBalance = null; // Store bottom chart instance globally in this bl
 // Td = (b * alpha(T,RH)) / (a - alpha(T,RH)) where alpha(T,RH) = (a*T)/(b+T) + ln(RH/100)
 // Standard values: a = 17.27, b = 237.7
 function calculateDewPoint(temp, rh) {
-  if (temp === null || temp === undefined || rh === null || rh === undefined || rh <= 0) return temp;
-  const a = 17.27;
-  const b = 237.7;
-  const alpha = ((a * temp) / (b + temp)) + Math.log(rh / 100);
-  const dewPoint = (b * alpha) / (a - alpha);
-  return parseFloat(dewPoint.toFixed(1));
+  return calcDewPoint(temp, rh);
 }
 
-// Helper for VPD (Déficit de Presión de Vapor) in kPa:
-// Es = 0.6108 * exp((17.27 * T) / (T + 237.3))
-// Ea = Es * (RH / 100)
-// VPD = Es - Ea
 function calculateVPD(temp, rh) {
-  if (temp === null || temp === undefined || rh === null || rh === undefined) return 0;
-  const Es = 0.6108 * Math.exp((17.27 * temp) / (temp + 237.3));
-  const Ea = Es * (rh / 100);
-  return parseFloat(Math.max(0, Es - Ea).toFixed(2));
+  return calcVPD(temp, rh);
 }
 
 // Agronomic stressors definitions & note strings
@@ -1031,7 +1251,7 @@ function setupWeatherEventListeners() {
         const isSelected = btn.id === `btn-gran-${selected}`;
         btn.className = isSelected 
           ? "flex-1 text-center py-2 bg-white text-emerald-800 font-extrabold rounded-lg text-xs shadow-sm transition-all"
-          : "flex-1 text-center py-2 text-stone-500 hover:text-stone-850 font-bold rounded-lg text-xs transition-all";
+          : "flex-1 text-center py-2 text-stone-700 hover:text-stone-900 font-bold rounded-lg text-xs transition-all";
       }
     });
     const dateFilter = $("filter-date-container");
@@ -1109,47 +1329,29 @@ function getAggregatedData() {
     const datePicker = $("historical-date-picker");
     let selectedDateStr = datePicker ? datePicker.value : "";
     if (!selectedDateStr) {
-      // Default to latest date in raw data
-      const dates = weatherRawData.map(r => r.date.split("T")[0]);
-      selectedDateStr = dates.reduce((max, d) => d > max ? d : max, dates[0]);
-      if (datePicker) datePicker.value = selectedDateStr;
+      // Default to latest local date with non-null temperature (not in the future)
+      selectedDateStr = findLatestValidDay(weatherRawData, "temp_c", { nowMs: Date.now() }) || toLocalDay(weatherRawData[weatherRawData.length - 1]?.date);
+      if (datePicker && selectedDateStr) datePicker.value = selectedDateStr;
     }
 
-    const filtered = weatherRawData.filter(r => {
-      if (!r.date) return false;
-      const d = new Date(r.date);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const dateStr = String(d.getDate()).padStart(2, "0");
-      return `${y}-${m}-${dateStr}` === selectedDateStr;
-    });
+    const filtered = weatherRawData.filter(r => r.date && toLocalDay(r.date) === selectedDateStr);
 
-    // Produce 24 points (hours 0-23)
+    // Produce 24 points (hours 0-23); missing hours stay null (never fake 0 °C).
     const hoursData = Array.from({ length: 24 }, (_, hour) => {
-      const match = filtered.find(r => {
-        if (!r.date) return false;
-        return new Date(r.date).getHours() === hour;
-      });
-      return match || {
-        temp_c: 0,
-        relative_humidity_percentage: 0,
-        soil_temperature_0_to_7cm_c: 0,
-        soil_moisture_0_to_7cm_m3_m3: 0,
-        precip_mm: 0,
-        solar_radiation_w_m2: 0,
-        wind_speed_10m_km_h: 0,
-        et0_fao_evapotranspiration: 0
-      };
+      const match = filtered.find(r => toLocalHour(r.date) === hour);
+      return match || emptyHourRecord();
     });
 
+    const validHours = hoursData.filter((r) => isFiniteNum(r.temp_c)).length;
     const labels = Array.from({ length: 24 }, (_, i) => `${i}:00`);
-    return { labels, rawRecords: hoursData, mode: 'horario' };
+    return { labels, rawRecords: hoursData, mode: 'horario', coverageNote: formatCoverageNote(validHours, 24) };
 
   } else if (currentGranularity === 'diario') {
-    // Group by day YYYY-MM-DD
+    // Group by local day YYYY-MM-DD
     const dailyMap = new Map();
     weatherRawData.forEach(r => {
-      const day = r.date.split("T")[0];
+      const day = toLocalDay(r.date);
+      if (!day) return;
       if (!dailyMap.has(day)) dailyMap.set(day, []);
       dailyMap.get(day).push(r);
     });
@@ -1157,32 +1359,32 @@ function getAggregatedData() {
     const sortedDays = Array.from(dailyMap.keys()).sort();
     const dailyRecords = sortedDays.map(day => {
       const records = dailyMap.get(day);
-      const temps = records.map(r => r.temp_c).filter(v => v !== null && v !== undefined);
-      const rhs = records.map(r => r.relative_humidity_percentage).filter(v => v !== null && v !== undefined);
-      const winds = records.map(r => r.wind_speed_10m_km_h).filter(v => v !== null && v !== undefined);
-      const rads = records.map(r => r.solar_radiation_w_m2).filter(v => v !== null && v !== undefined);
-      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3).filter(v => v !== null && v !== undefined);
+      const temps = records.map(r => r.temp_c);
+      const rhs = records.map(r => r.relative_humidity_percentage);
+      const winds = records.map(r => r.wind_speed_10m_km_h);
+      const rads = records.map(r => r.solar_radiation_w_m2);
+      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3);
 
-      const maxTemp = temps.length ? Math.max(...temps) : 0;
-      const minTemp = temps.length ? Math.min(...temps) : 0;
-      const meanTemp = temps.length ? (temps.reduce((s, v) => s + v, 0) / temps.length) : 0;
+      const maxTemp = maxValid(temps);
+      const minTemp = minValid(temps);
+      const meanTemp = meanValid(temps);
 
-      const maxRH = rhs.length ? Math.max(...rhs) : 0;
-      const minRH = rhs.length ? Math.min(...rhs) : 0;
-      const meanRH = rhs.length ? (rhs.reduce((s, v) => s + v, 0) / rhs.length) : 0;
+      const maxRH = maxValid(rhs);
+      const minRH = minValid(rhs);
+      const meanRH = meanValid(rhs);
 
-      const precip = records.reduce((s, r) => s + (r.precip_mm || 0), 0);
-      const maxRad = rads.length ? Math.max(...rads) : 0;
+      const precip = sumValid(records.map(r => r.precip_mm));
+      const maxRad = maxValid(rads);
 
-      const maxWind = winds.length ? Math.max(...winds) : 0;
-      const minWind = winds.length ? Math.min(...winds) : 0;
-      const meanWind = winds.length ? (winds.reduce((s, v) => s + v, 0) / winds.length) : 0;
+      const maxWind = maxValid(winds);
+      const minWind = minValid(winds);
+      const meanWind = meanValid(winds);
 
-      const meanSoil = soils.length ? (soils.reduce((s, v) => s + v, 0) / soils.length) : 0;
+      const meanSoil = meanValid(soils);
 
       // VPD stress calculation inside daily aggregator
       const vpds = records.map(r => calculateVPD(r.temp_c, r.relative_humidity_percentage));
-      const meanVPD = vpds.length ? (vpds.reduce((s, v) => s + v, 0) / vpds.length) : 0;
+      const meanVPD = meanValid(vpds);
 
       return {
         day,
@@ -1220,32 +1422,32 @@ function getAggregatedData() {
     const sortedWeeks = Array.from(weeklyMap.keys()).sort((a, b) => a - b);
     const weeklyRecords = sortedWeeks.map(wIdx => {
       const records = weeklyMap.get(wIdx);
-      const temps = records.map(r => r.temp_c).filter(v => v !== null && v !== undefined);
-      const rhs = records.map(r => r.relative_humidity_percentage).filter(v => v !== null && v !== undefined);
-      const winds = records.map(r => r.wind_speed_10m_km_h).filter(v => v !== null && v !== undefined);
-      const rads = records.map(r => r.solar_radiation_w_m2).filter(v => v !== null && v !== undefined);
-      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3).filter(v => v !== null && v !== undefined);
+      const temps = records.map(r => r.temp_c);
+      const rhs = records.map(r => r.relative_humidity_percentage);
+      const winds = records.map(r => r.wind_speed_10m_km_h);
+      const rads = records.map(r => r.solar_radiation_w_m2);
+      const soils = records.map(r => r.soil_moisture_0_to_7cm_m3_m3);
 
-      const maxTemp = temps.length ? Math.max(...temps) : 0;
-      const minTemp = temps.length ? Math.min(...temps) : 0;
-      const meanTemp = temps.length ? (temps.reduce((s, v) => s + v, 0) / temps.length) : 0;
+      const maxTemp = maxValid(temps);
+      const minTemp = minValid(temps);
+      const meanTemp = meanValid(temps);
 
-      const maxRH = rhs.length ? Math.max(...rhs) : 0;
-      const minRH = rhs.length ? Math.min(...rhs) : 0;
+      const maxRH = maxValid(rhs);
+      const minRH = minValid(rhs);
 
-      const precip = records.reduce((s, r) => s + (r.precip_mm || 0), 0);
-      const maxRad = rads.length ? Math.max(...rads) : 0;
+      const precip = sumValid(records.map(r => r.precip_mm));
+      const maxRad = maxValid(rads);
 
-      const maxWind = winds.length ? Math.max(...winds) : 0;
-      const minWind = winds.length ? Math.min(...winds) : 0;
+      const maxWind = maxValid(winds);
+      const minWind = minValid(winds);
 
-      const meanSoil = soils.length ? (soils.reduce((s, v) => s + v, 0) / soils.length) : 0;
+      const meanSoil = meanValid(soils);
 
       const vpds = records.map(r => calculateVPD(r.temp_c, r.relative_humidity_percentage));
-      const meanVPD = vpds.length ? (vpds.reduce((s, v) => s + v, 0) / vpds.length) : 0;
+      const meanVPD = meanValid(vpds);
 
       return {
-        weekIndex,
+        weekIndex: wIdx,
         maxTemp,
         minTemp,
         meanTemp,
@@ -1272,87 +1474,59 @@ function renderDynamicKPIs() {
   let kpis = [];
 
   if (data.mode === 'horario') {
-    // Find latest record or active record matching picker
-    const list = data.rawRecords;
-    // Calculate values for "Current hour" (we take the last record from the subset, which would correspond to 23:00 or closest)
-    // To make it dynamic, let's grab the last record in this filtered day that is non-zero, or just the last record.
-    const currentRec = list[list.length - 1] || {};
+    const list = data.rawRecords || [];
+    const currentRec = findLatestValidRecord(list, "temp_c", { nowMs: Date.now() }) || {};
+    const stamp = currentRec.date ? toLocalStamp(currentRec.date) : "sin dato";
+    const soilPct = isFiniteNum(currentRec.soil_moisture_0_to_7cm_m3_m3) ? currentRec.soil_moisture_0_to_7cm_m3_m3 * 100 : null;
+    const vpdVal = calculateVPD(currentRec.temp_c, currentRec.relative_humidity_percentage);
 
     kpis = [
-      { label: 'Temperatura actual', value: `${(currentRec.temp_c || 0).toFixed(1)} °C`, icon: 'fa-temperature-half', color: 'orange' },
-      { label: 'Humedad Suelo', value: `${((currentRec.soil_moisture_0_to_7cm_m3_m3 || 0) * 100).toFixed(1)} %`, icon: 'fa-droplet', color: 'blue' },
-      { label: 'Viento actual', value: `${(currentRec.wind_speed_10m_km_h || 0).toFixed(1)} km/h`, icon: 'fa-wind', color: 'cyan' },
-      { label: 'Radiación Solar', value: `${(currentRec.solar_radiation_w_m2 || 0).toFixed(0)} W/m²`, icon: 'fa-sun', color: 'yellow' },
-      { label: 'Precipitación', value: `${(currentRec.precip_mm || 0).toFixed(1)} mm`, icon: 'fa-cloud-rain', color: 'indigo' },
-      { label: 'DPV actual', value: `${calculateVPD(currentRec.temp_c, currentRec.relative_humidity_percentage).toFixed(2)} kPa`, icon: 'fa-droplet-slash', color: 'teal' }
+      { label: `Última Temp (${stamp})`, value: fmtMetric(currentRec.temp_c, 1, ' °C'), icon: 'fa-temperature-half', color: 'orange' },
+      { label: 'Humedad Suelo', value: fmtMetric(soilPct, 1, ' %'), icon: 'fa-droplet', color: 'blue' },
+      { label: 'Viento', value: fmtMetric(currentRec.wind_speed_10m_km_h, 1, ' km/h'), icon: 'fa-wind', color: 'cyan' },
+      { label: 'Radiación Solar', value: fmtMetric(currentRec.solar_radiation_w_m2, 0, ' W/m²'), icon: 'fa-sun', color: 'yellow' },
+      { label: 'Precipitación', value: fmtMetric(currentRec.precip_mm, 1, ' mm'), icon: 'fa-cloud-rain', color: 'indigo' },
+      { label: 'DPV', value: fmtMetric(vpdVal, 2, ' kPa'), icon: 'fa-droplet-slash', color: 'teal' }
     ];
   } else if (data.mode === 'diario') {
-    const list = data.records;
-    // Compute average/max stats over the entire list of daily records
-    const maxTemps = list.map(r => r.maxTemp);
-    const minTemps = list.map(r => r.minTemp);
-    const maxTemp = maxTemps.length ? Math.max(...maxTemps) : 0;
-    const minTemp = minTemps.length ? Math.min(...minTemps) : 0;
-
-    const maxRHs = list.map(r => r.maxRH);
-    const minRHs = list.map(r => r.minRH);
-    const maxRH = maxRHs.length ? Math.max(...maxRHs) : 0;
-    const minRH = minRHs.length ? Math.min(...minRHs) : 0;
-
-    const maxRads = list.map(r => r.maxRad);
-    const maxRad = maxRads.length ? Math.max(...maxRads) : 0;
-
-    const totalPrecip = list.reduce((s, r) => s + r.precip, 0);
-
-    const maxWinds = list.map(r => r.maxWind);
-    const minWinds = list.map(r => r.minWind);
-    const maxWind = maxWinds.length ? Math.max(...maxWinds) : 0;
-    const minWind = minWinds.length ? Math.min(...minWinds) : 0;
-
-    const meanVPDs = list.map(r => r.meanVPD);
-    const avgVPD = meanVPDs.length ? (meanVPDs.reduce((s, v) => s + v, 0) / meanVPDs.length) : 0;
+    const list = data.records || [];
+    const maxTemp = maxValid(list.map(r => r.maxTemp));
+    const minTemp = minValid(list.map(r => r.minTemp));
+    const maxRH = maxValid(list.map(r => r.maxRH));
+    const minRH = minValid(list.map(r => r.minRH));
+    const maxRad = maxValid(list.map(r => r.maxRad));
+    const totalPrecip = sumValid(list.map(r => r.precip));
+    const maxWind = maxValid(list.map(r => r.maxWind));
+    const minWind = minValid(list.map(r => r.minWind));
+    const avgVPD = meanValid(list.map(r => r.meanVPD));
 
     kpis = [
-      { label: 'Temp Máx / Mín', value: `${maxTemp.toFixed(1)}°C / ${minTemp.toFixed(1)}°C`, icon: 'fa-temperature-half', color: 'orange' },
-      { label: 'HR Máx / Mín', value: `${maxRH.toFixed(0)}% / ${minRH.toFixed(0)}%`, icon: 'fa-droplet', color: 'blue' },
-      { label: 'Radiación Máx', value: `${maxRad.toFixed(0)} W/m²`, icon: 'fa-sun', color: 'yellow' },
-      { label: 'Precipitación Acum.', value: `${totalPrecip.toFixed(1)} mm`, icon: 'fa-cloud-showers-water', color: 'indigo' },
-      { label: 'Viento Máx / Mín', value: `${maxWind.toFixed(1)} / ${minWind.toFixed(1)} km/h`, icon: 'fa-wind', color: 'cyan' },
-      { label: 'DPV Promedio', value: `${avgVPD.toFixed(2)} kPa`, icon: 'fa-droplet-slash', color: 'teal' }
+      { label: 'Temp Máx / Mín', value: `${fmtMetric(maxTemp, 1, '°C')} / ${fmtMetric(minTemp, 1, '°C')}`, icon: 'fa-temperature-half', color: 'orange' },
+      { label: 'HR Máx / Mín', value: `${fmtMetric(maxRH, 0, '%')} / ${fmtMetric(minRH, 0, '%')}`, icon: 'fa-droplet', color: 'blue' },
+      { label: 'Radiación Máx', value: fmtMetric(maxRad, 0, ' W/m²'), icon: 'fa-sun', color: 'yellow' },
+      { label: 'Precipitación Acum.', value: fmtMetric(totalPrecip, 1, ' mm'), icon: 'fa-cloud-showers-water', color: 'indigo' },
+      { label: 'Viento Máx / Mín', value: `${fmtMetric(maxWind, 1)} / ${fmtMetric(minWind, 1, ' km/h')}`, icon: 'fa-wind', color: 'cyan' },
+      { label: 'DPV Promedio', value: fmtMetric(avgVPD, 2, ' kPa'), icon: 'fa-droplet-slash', color: 'teal' }
     ];
   } else {
-    // Semanal
-    const list = data.records;
-    const maxTemps = list.map(r => r.maxTemp);
-    const minTemps = list.map(r => r.minTemp);
-    const maxTempProm = maxTemps.length ? (maxTemps.reduce((s, v) => s + v, 0) / maxTemps.length) : 0;
-    const minTempProm = minTemps.length ? (minTemps.reduce((s, v) => s + v, 0) / minTemps.length) : 0;
-
-    const maxRHs = list.map(r => r.maxRH);
-    const minRHs = list.map(r => r.minRH);
-    const maxRHProm = maxRHs.length ? (maxRHs.reduce((s, v) => s + v, 0) / maxRHs.length) : 0;
-    const minRHProm = minRHs.length ? (minRHs.reduce((s, v) => s + v, 0) / minRHs.length) : 0;
-
-    const maxRads = list.map(r => r.maxRad);
-    const maxRadHist = maxRads.length ? Math.max(...maxRads) : 0;
-
-    const totalPrecip = list.reduce((s, r) => s + r.precip, 0);
-
-    const maxWinds = list.map(r => r.maxWind);
-    const minWinds = list.map(r => r.minWind);
-    const maxWindProm = maxWinds.length ? (maxWinds.reduce((s, v) => s + v, 0) / maxWinds.length) : 0;
-    const minWindProm = minWinds.length ? (minWinds.reduce((s, v) => s + v, 0) / minWinds.length) : 0;
-
-    const meanVPDs = list.map(r => r.meanVPD);
-    const avgVPD = meanVPDs.length ? (meanVPDs.reduce((s, v) => s + v, 0) / meanVPDs.length) : 0;
+    const list = data.records || [];
+    const maxTempProm = meanValid(list.map(r => r.maxTemp));
+    const minTempProm = meanValid(list.map(r => r.minTemp));
+    const maxRHProm = meanValid(list.map(r => r.maxRH));
+    const minRHProm = meanValid(list.map(r => r.minRH));
+    const maxRadHist = maxValid(list.map(r => r.maxRad));
+    const totalPrecip = sumValid(list.map(r => r.precip));
+    const maxWindProm = meanValid(list.map(r => r.maxWind));
+    const minWindProm = meanValid(list.map(r => r.minWind));
+    const avgVPD = meanValid(list.map(r => r.meanVPD));
 
     kpis = [
-      { label: 'Temp Máx/Mín Prom.', value: `${maxTempProm.toFixed(1)}°C / ${minTempProm.toFixed(1)}°C`, icon: 'fa-temperature-half', color: 'orange' },
-      { label: 'HR Máx/Mín Prom.', value: `${maxRHProm.toFixed(0)}% / ${minRHProm.toFixed(0)}%`, icon: 'fa-droplet', color: 'blue' },
-      { label: 'Radiación Máx Hist.', value: `${maxRadHist.toFixed(0)} W/m²`, icon: 'fa-sun', color: 'yellow' },
-      { label: 'Precipitación Acum.', value: `${totalPrecip.toFixed(1)} mm`, icon: 'fa-cloud-showers-water', color: 'indigo' },
-      { label: 'Viento Prom. Máx/Mín', value: `${maxWindProm.toFixed(1)} / ${minWindProm.toFixed(1)} km/h`, icon: 'fa-wind', color: 'cyan' },
-      { label: 'DPV Promedio Sem.', value: `${avgVPD.toFixed(2)} kPa`, icon: 'fa-droplet-slash', color: 'teal' }
+      { label: 'Temp Máx/Mín Prom.', value: `${fmtMetric(maxTempProm, 1, '°C')} / ${fmtMetric(minTempProm, 1, '°C')}`, icon: 'fa-temperature-half', color: 'orange' },
+      { label: 'HR Máx/Mín Prom.', value: `${fmtMetric(maxRHProm, 0, '%')} / ${fmtMetric(minRHProm, 0, '%')}`, icon: 'fa-droplet', color: 'blue' },
+      { label: 'Radiación Máx Hist.', value: fmtMetric(maxRadHist, 0, ' W/m²'), icon: 'fa-sun', color: 'yellow' },
+      { label: 'Precipitación Acum.', value: fmtMetric(totalPrecip, 1, ' mm'), icon: 'fa-cloud-showers-water', color: 'indigo' },
+      { label: 'Viento Prom. Máx/Mín', value: `${fmtMetric(maxWindProm, 1)} / ${fmtMetric(minWindProm, 1, ' km/h')}`, icon: 'fa-wind', color: 'cyan' },
+      { label: 'DPV Promedio Sem.', value: fmtMetric(avgVPD, 2, ' kPa'), icon: 'fa-droplet-slash', color: 'teal' }
     ];
   }
 
@@ -1372,7 +1546,7 @@ function renderDynamicKPIs() {
 
     card.innerHTML = `
       <div>
-        <span class="text-[9px] font-bold text-stone-400 uppercase tracking-wide block">${esc(kpi.label)}</span>
+        <span class="text-[9px] font-bold text-stone-600 uppercase tracking-wide block">${esc(kpi.label)}</span>
         <h4 class="text-sm font-extrabold text-stone-800 mt-1">${esc(kpi.value)}</h4>
       </div>
       <div class="w-8 h-8 rounded-lg ${iconBg} ${iconColor} flex items-center justify-center text-sm shrink-0">
@@ -1407,7 +1581,7 @@ function drawTopWeatherChart() {
     } else if (currentWeatherVariable === 'humidity') {
       datasets = [
         { label: 'Humedad Relativa (%)', data: recs.map(r => r.relative_humidity_percentage), borderColor: '#06b6d4', tension: 0.3, borderWidth: 2 },
-        { label: 'Humedad del Suelo (0-7cm %)', data: recs.map(r => (r.soil_moisture_0_to_7cm_m3_m3 || 0) * 100), borderColor: '#2563eb', tension: 0.3, borderWidth: 2 }
+        { label: 'Humedad del Suelo (0-7cm %)', data: recs.map(r => isFiniteNum(r.soil_moisture_0_to_7cm_m3_m3) ? r.soil_moisture_0_to_7cm_m3_m3 * 100 : null), borderColor: '#2563eb', tension: 0.3, borderWidth: 2, spanGaps: false }
       ];
     } else if (currentWeatherVariable === 'water') {
       datasets = [
@@ -1441,7 +1615,7 @@ function drawTopWeatherChart() {
       datasets = [
         { label: 'HR Máxima Diario (%)', data: recs.map(r => r.maxRH), borderColor: '#0d9488', tension: 0.3 },
         { label: 'HR Mínima Diario (%)', data: recs.map(r => r.minRH), borderColor: '#06b6d4', tension: 0.3, borderDash: [3, 3] },
-        { label: 'Humedad Suelo Media (%)', data: recs.map(r => (r.meanSoil || 0) * 100), borderColor: '#2563eb', tension: 0.3 }
+        { label: 'Humedad Suelo Media (%)', data: recs.map(r => isFiniteNum(r.meanSoil) ? r.meanSoil * 100 : null), borderColor: '#2563eb', tension: 0.3, spanGaps: false }
       ];
     } else if (currentWeatherVariable === 'water') {
       datasets = [
@@ -1476,7 +1650,7 @@ function drawTopWeatherChart() {
       datasets = [
         { label: 'HR Máxima Promedio Semanal (%)', data: recs.map(r => r.maxRH), borderColor: '#0d9488', tension: 0.3 },
         { label: 'HR Mínima Promedio Semanal (%)', data: recs.map(r => r.minRH), borderColor: '#06b6d4', tension: 0.3, borderDash: [3, 3] },
-        { label: 'Humedad Suelo Semanal (%)', data: recs.map(r => (r.meanSoil || 0) * 100), borderColor: '#2563eb', tension: 0.3 }
+        { label: 'Humedad Suelo Semanal (%)', data: recs.map(r => isFiniteNum(r.meanSoil) ? r.meanSoil * 100 : null), borderColor: '#2563eb', tension: 0.3, spanGaps: false }
       ];
     } else if (currentWeatherVariable === 'water') {
       datasets = [
@@ -1539,7 +1713,7 @@ function drawBottomWeatherChart() {
   });
 
   const sortedWeeks = Array.from(weeklyMap.keys()).sort((a, b) => a - b);
-  const labelsSemanas = sortedWeeks.map(w => `Sem <sup></sup>${w}`);
+  const labelsSemanas = sortedWeeks.map(w => `Sem ${w}`);
   let datasets = [];
   let yTitleLeft = '';
   let yTitleRight = '';
@@ -1558,14 +1732,17 @@ function drawBottomWeatherChart() {
 
     sortedWeeks.forEach(w => {
       const list = weeklyMap.get(w);
-      const wET0 = list.reduce((s, r) => s + (r.et0_fao_evapotranspiration || 0), 0);
-      const wPrecip = list.reduce((s, r) => s + (r.precip_mm || 0), 0);
-      et0s.push(parseFloat(wET0.toFixed(1)));
-      precips.push(parseFloat(wPrecip.toFixed(1)));
+      const wET0 = sumValid(list.map(r => r.et0_fao_evapotranspiration));
+      const wPrecip = sumValid(list.map(r => r.precip_mm));
+      et0s.push(wET0 === null ? null : parseFloat(wET0.toFixed(1)));
+      precips.push(wPrecip === null ? null : parseFloat(wPrecip.toFixed(1)));
 
-      const diff = wPrecip - wET0;
-      accDeficit += diff;
-      deficits.push(parseFloat(accDeficit.toFixed(1)));
+      if (wPrecip !== null && wET0 !== null) {
+        accDeficit += (wPrecip - wET0);
+        deficits.push(parseFloat(accDeficit.toFixed(1)));
+      } else {
+        deficits.push(null);
+      }
     });
 
     datasets = [
@@ -1728,7 +1905,7 @@ function drawBottomWeatherChart() {
   }
 
   const scalesConfig = {
-    x: { grid: { color: '#f3f4f6' } },
+    x: { grid: { color: '#f3f4f6' }, ticks: { autoSkip: true, maxTicksLimit: 10, maxRotation: 30, font: { size: 9 } } },
     y: {
       type: 'linear',
       display: true,
@@ -1841,11 +2018,23 @@ async function loadWeather() {
       return;
     }
 
+    // Fijar selector de día histórico al último día local con temperatura no nula (no futuro).
+    const picker = $("historical-date-picker");
+    if (picker) {
+      const nowMs = Date.now();
+      const latestDay = findLatestValidDay(weatherRawData, "temp_c", { nowMs });
+      const validDays = [...new Set(weatherRawData.filter((r) => isFiniteNum(r.temp_c)).map((r) => toLocalDay(r.date)).filter(Boolean))];
+      if (latestDay && (!picker.value || !validDays.includes(picker.value))) {
+        picker.value = latestDay;
+      }
+    }
+
     // Calculate Campaign Agronomic KPIs
     // GDD (Base 10°C): sum of daily max(0, (max_temp + min_temp)/2 - 10)
     const dailyTempsMap = new Map();
     weatherRawData.forEach(r => {
-      const day = r.date.split("T")[0];
+      const day = toLocalDay(r.date);
+      if (!day) return;
       if (!dailyTempsMap.has(day)) dailyTempsMap.set(day, []);
       dailyTempsMap.get(day).push(r.temp_c);
     });
@@ -1875,27 +2064,32 @@ async function loadWeather() {
     // Frost hours: sum of hours where temp < 0°C
     const frostHours = weatherRawData.filter(r => r.temp_c !== null && r.temp_c < 0).length;
 
-    // ET0 accumulation: sum of et0_fao_evapotranspiration
-    const et0Accum = weatherRawData.reduce((s, r) => s + (r.et0_fao_evapotranspiration || 0), 0);
+    // ET0 accumulation: sum only finite values
+    const et0Accum = sumValid(weatherRawData.map(r => r.et0_fao_evapotranspiration));
 
     // Net Water Balance: sum of precip_mm - sum of et0_fao_evapotranspiration
-    const totalPrecip = weatherRawData.reduce((s, r) => s + (r.precip_mm || 0), 0);
-    const netWaterBalance = totalPrecip - et0Accum;
+    const totalPrecip = sumValid(weatherRawData.map(r => r.precip_mm));
+    const netWaterBalance = totalPrecip !== null && et0Accum !== null ? totalPrecip - et0Accum : null;
+    const validHoursTotal = weatherRawData.filter((r) => isFiniteNum(r.temp_c)).length;
+    const covNote = formatCoverageNote(validHoursTotal, weatherRawData.length);
+    const covSuffix = covNote ? ` (${covNote})` : "";
 
     // Bind Elements
     const bindText = (id, val) => {
       const el = $(id);
       if (el) el.textContent = val;
     };
-    bindText("val-gdd", `${totalGDD.toFixed(1)} GD`);
-    bindText("val-chill", `${chillHours} horas`);
-    bindText("val-thermal", `${heatStressHours} horas`);
-    bindText("val-dpv", `${vpdStressHours} horas`);
-    bindText("val-frost", `${frostHours} horas`);
-    bindText("val-et0", `${et0Accum.toFixed(1)} mm`);
+    bindText("val-gdd", `${totalGDD.toFixed(1)} GD${covSuffix}`);
+    bindText("val-chill", `${chillHours} horas${covSuffix}`);
+    bindText("val-thermal", `${heatStressHours} horas${covSuffix}`);
+    bindText("val-dpv", `${vpdStressHours} horas${covSuffix}`);
+    bindText("val-frost", `${frostHours} horas${covSuffix}`);
+    bindText("val-et0", `${fmtMetric(et0Accum, 1, " mm")}${covSuffix}`);
 
     // Update agronomic notes with actual balance deficit
-    weatherNotesData.balance.text = `El déficit hídrico neto acumulado de esta campaña es de ${netWaterBalance.toFixed(1)} mm. Se aconseja ajustar la telemetría del sistema de riego por goteo para compensar la alta evapotranspiración de esta semana.`;
+    weatherNotesData.balance.text = netWaterBalance !== null
+      ? `El déficit hídrico neto acumulado de esta campaña es de ${netWaterBalance.toFixed(1)} mm${covSuffix}.`
+      : "No hay suficientes datos de precipitación o ET0 para estimar el balance hídrico.";
 
     // If active field changed, reset selectors to default or setup event listeners first time
     if (activeFieldId !== fid) {
@@ -1910,12 +2104,11 @@ async function loadWeather() {
       const selectBottom = $("bottom-chart-filter-select");
       if (selectBottom) selectBottom.value = "water_balance";
 
-      // Set historical date picker to default (latest date in the dataset)
+      // Set historical date picker to latest local day with non-null temperature (not future)
       const datePicker = $("historical-date-picker");
       if (datePicker && weatherRawData.length) {
-        const dates = weatherRawData.map(r => r.date.split("T")[0]);
-        const latestDate = dates.reduce((max, d) => d > max ? d : max, dates[0]);
-        datePicker.value = latestDate;
+        const latestDate = findLatestValidDay(weatherRawData, "temp_c", { nowMs: Date.now() });
+        if (latestDate) datePicker.value = latestDate;
       }
 
       // Bind listeners only once or when field is changed
@@ -1991,9 +2184,12 @@ async function loadAnalysis() {
 }
 
 // ===== Reprocesar Modal =====
+let lastFocusedBeforeReprocess = null;
+
 function showReprocessModal(preselectIndex = null) {
   const fid = $("select-parcela").value;
   if (!fid) return notify("Selecciona una parcela", "");
+  lastFocusedBeforeReprocess = document.activeElement;
   const indices = getParcelIndices(fid);
   setCheckedIndices(".reprocess-index-checkbox", indices);
   if (VALID_INDICES.includes(preselectIndex)) {
@@ -2006,11 +2202,16 @@ function showReprocessModal(preselectIndex = null) {
   $("reprocess-modal").classList.add("flex");
   $("reprocess-status").classList.add("hidden");
   $("reprocess-status").innerText = "";
+  $("btn-cancel-reprocess")?.focus();
   track("reprocess_modal_open", { field_id: fid, indices });
 }
 function closeReprocessModal() {
   $("reprocess-modal").classList.add("hidden");
   $("reprocess-modal").classList.remove("flex");
+  if (lastFocusedBeforeReprocess && typeof lastFocusedBeforeReprocess.focus === "function") {
+    lastFocusedBeforeReprocess.focus();
+    lastFocusedBeforeReprocess = null;
+  }
 }
 $("btn-reprocess").addEventListener("click", () => showReprocessModal());
 $("btn-close-reprocess").addEventListener("click", closeReprocessModal);
@@ -2076,6 +2277,7 @@ const SUGGESTED_CHAT_QUESTIONS = [
   "Muéstrame la gráfica de NDVI de los últimos 6 meses",
   "Haz una tabla comparando mis parcelas",
   "Muéstrame mis parcelas en el mapa",
+  "¿Hay alertas en mis parcelas?",
   "Dame un resumen agronómico de esta parcela",
 ];
 
@@ -2134,6 +2336,7 @@ const artifactRenderer = createArtifactRenderer({
   getChartCtor: () => window.Chart,
   onShowMap: highlightParcelsOnMap,
   getParcelName: (id) => parcels.find((p) => p.id === id)?.name || id,
+  getExportPrefix: () => (isDemoMode ? "DEMO" : ""),
 });
 
 function renderSuggestedQuestions(container) {
@@ -2305,20 +2508,28 @@ $("btn-new-chat")?.addEventListener("click", () => {
 });
 
 // ===== Telemetría Modal =====
+let lastFocusedBeforeModal = null;
+
 function openTelemetryModal() {
+  lastFocusedBeforeModal = document.activeElement;
   $("telemetry-modal").classList.remove("hidden");
   $("telemetry-modal").classList.add("flex");
   $("telemetry-session-id").innerText = sessionId;
+  $("btn-close-telemetry")?.focus();
   loadTelemetryEvents();
   track("telemetry_open", {});
 }
 function closeTelemetryModal() {
   $("telemetry-modal").classList.add("hidden");
   $("telemetry-modal").classList.remove("flex");
+  if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+    lastFocusedBeforeModal.focus();
+    lastFocusedBeforeModal = null;
+  }
 }
 async function loadTelemetryEvents() {
   const content = $("telemetry-content");
-  content.innerHTML = '<p class="text-xs text-stone-500">Cargando eventos...</p>';
+  content.innerHTML = '<p class="text-xs text-stone-600">Cargando eventos...</p>';
   try {
     let events = [];
     try {
@@ -2336,7 +2547,7 @@ async function loadTelemetryEvents() {
       } catch {}
     }
     if (!events || events.length === 0) {
-      content.innerHTML = '<p class="text-xs text-stone-500">Sin eventos en esta sesión.</p>';
+      content.innerHTML = '<p class="text-xs text-stone-600">Sin eventos en esta sesión.</p>';
       return;
     }
     renderTelemetryEvents(events, content);
@@ -2356,9 +2567,9 @@ function renderTelemetryEvents(events, container) {
       <div class="flex items-center gap-2 mb-1">
         <i class="fa-solid ${icon}"></i>
         <span class="font-bold text-stone-700">${esc(ev.action)}</span>
-        <span class="text-stone-400 ml-auto">${esc(time)}</span>
+        <span class="text-stone-600 ml-auto">${esc(time)}</span>
       </div>
-      ${metaStr ? `<div class="text-stone-500 font-mono truncate">${esc(metaStr)}</div>` : ""}
+      ${metaStr ? `<div class="text-stone-600 font-mono truncate">${esc(metaStr)}</div>` : ""}
     </div>`;
   }).join("");
   container.innerHTML = html;
@@ -2384,7 +2595,7 @@ async function loadSchema() {
   const el = $("er-diagram");
   try {
     const r = await api("/data/schema");
-    if (!r.ok) { el.innerHTML = '<p class="text-xs text-stone-500">Error al cargar esquema.</p>'; return; }
+    if (!r.ok) { el.innerHTML = '<p class="text-xs text-stone-600">Error al cargar esquema.</p>'; return; }
     const d = await r.json();
     const tables = d.tables || {};
     const shortType = (t) => {
@@ -2416,34 +2627,34 @@ async function loadSchema() {
 }
 async function loadTableData(table) {
   $("data-view-title").innerText = `Tabla: ${table}`;
-  $("data-view-content").innerHTML = '<p class="text-xs text-stone-500">Cargando...</p>';
+  $("data-view-content").innerHTML = '<p class="text-xs text-stone-600">Cargando...</p>';
   try {
     const r = await api(`/data/${table}`);
     if (!r.ok) { $("data-view-content").innerHTML = '<p class="text-xs text-red-500">Error al cargar. Verifica credenciales.</p>'; return; }
     const d = await r.json();
     const rows = d.rows || [];
     $("data-view-count").innerText = `${rows.length} registros`;
-    if (!rows.length) { $("data-view-content").innerHTML = '<p class="text-xs text-stone-500">Sin registros.</p>'; return; }
+    if (!rows.length) { $("data-view-content").innerHTML = '<p class="text-xs text-stone-600">Sin registros.</p>'; return; }
     const cols = Object.keys(rows[0]);
     const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     $("data-view-content").innerHTML = html;
   } catch (e) { $("data-view-content").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e)}</p>`; }
 }
 function formatCell(v) {
-  if (v === null || v === undefined) return '<span class="text-stone-400">NULL</span>';
+  if (v === null || v === undefined) return '<span class="text-stone-600">NULL</span>';
   if (typeof v === "object") return `<code class="text-[9px] bg-stone-100 px-1 rounded">${esc(JSON.stringify(v).slice(0, 80))}</code>`;
   return esc(String(v).slice(0, 100));
 }
 $("btn-run-query").addEventListener("click", async () => {
   const sql = $("sql-query").value.trim();
   if (!sql) return notify("Falta la consulta", "Escribe una consulta SQL.");
-  $("query-result").innerHTML = '<p class="text-xs text-stone-500">Ejecutando...</p>';
+  $("query-result").innerHTML = '<p class="text-xs text-stone-600">Ejecutando...</p>';
   try {
     const r = await api("/data/query", { method: "POST", body: JSON.stringify({ sql }) });
     if (!r.ok) { const e = await r.json().catch(() => ({})); $("query-result").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e.detail || r.status)}</p>`; return; }
     const d = await r.json();
     const rows = d.rows || [];
-    if (!rows.length) { $("query-result").innerHTML = '<p class="text-xs text-stone-500">Sin registros.</p>'; return; }
+    if (!rows.length) { $("query-result").innerHTML = '<p class="text-xs text-stone-600">Sin registros.</p>'; return; }
     const cols = Object.keys(rows[0]);
     const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     $("query-result").innerHTML = html;
@@ -2456,7 +2667,7 @@ async function connectUserDatabase() {
   if (!creds.dbUrl) return null;
   track("connect_db_attempt", {});
   try {
-    const r = await fetch(apiUrl("/credentials/connect-db"), {
+    const r = await apiFetch("/credentials/connect-db", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ database_url: creds.dbUrl })
@@ -2516,7 +2727,7 @@ $("btn-save-creds").addEventListener("click", async () => {
 });
 $("btn-check-env").addEventListener("click", async () => {
   try {
-    const r = await fetch(apiUrl("/credentials/status"));
+    const r = await apiFetch("/credentials/status");
     if (!r.ok) return notify("No disponible", "No se pudo consultar el .env del servidor.");
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2655,7 +2866,7 @@ async function connectUserProfile() {
   let sbUrl = creds.sbUrl || creds.dbUrl;
   if (!sbUrl) {
     try {
-      const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
+      const r = await apiFetch("/credentials/status", { headers: authHeaders() });
       if (r.ok) {
         const s = await r.json();
         if (s.supabase_url) sbUrl = s.supabase_url;
@@ -2671,7 +2882,7 @@ async function connectUserProfile() {
   try {
     fingerprint = await sha256(sbUrl);
     track("profile_connect_attempt", { hash: fingerprint });
-    const r = await fetch(apiUrl("/profiles/connect"), {
+    const r = await apiFetch("/profiles/connect", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ supabase_url_hash: fingerprint, display_name: $("settings-display-name").value || "Agrónomo" })
@@ -2717,7 +2928,7 @@ async function loadSharedProfile(id) {
   $("btn-telemetry").style.display = "none";
 
   try {
-    const r = await fetch(apiUrl(`/profiles/${id}`));
+    const r = await apiFetch(`/profiles/${id}`);
     if (r.ok) {
       currentProfile = await r.json();
       updateProfileUI();
@@ -2767,9 +2978,12 @@ function updateProfileUI() {
   }
 }
 
+let credsToastDismissed = false;
+
 async function checkMissingCredentials() {
+  if (credsToastDismissed) return;
   try {
-    const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
+    const r = await apiFetch("/credentials/status", { headers: authHeaders() });
     if (!r.ok) return;
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2787,17 +3001,27 @@ async function checkMissingCredentials() {
 
       const toast = $("creds-toast-warning");
       if (missing.length > 0) {
-        toast.innerHTML = `<div class="bg-amber-500 text-stone-950 p-4 rounded-xl shadow-2xl border border-amber-400 flex flex-col gap-2">
-          <div class="flex items-center gap-2">
-            <i class="fa-solid fa-triangle-exclamation text-lg"></i>
-            <span class="font-bold text-xs">Faltan credenciales críticas:</span>
+        toast.innerHTML = `<div class="bg-amber-100 text-stone-950 p-3 rounded-xl shadow-xl border border-amber-400 flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i class="fa-solid fa-triangle-exclamation text-amber-700" aria-hidden="true"></i>
+              <span class="font-bold text-xs">Faltan credenciales:</span>
+            </div>
+            <button type="button" data-action="dismiss-creds-toast" aria-label="Cerrar aviso" class="text-stone-700 hover:text-stone-950 px-1.5 py-0.5 rounded text-xs font-bold">✕</button>
           </div>
-          <p class="text-[10px] text-stone-900 leading-tight">Para la funcionalidad completa necesitas configurar: ${missing.map(esc).join(", ")}.</p>
-          <button data-action="open-config" class="mt-1 bg-stone-900 text-amber-400 font-bold text-[10px] px-3 py-1.5 rounded-lg border border-stone-800 hover:bg-stone-800 transition-all">
+          <p class="text-[11px] text-stone-900 leading-snug">Para la funcionalidad completa configura: ${missing.map(esc).join(", ")}.</p>
+          <button type="button" data-action="open-config" class="mt-0.5 bg-stone-900 text-amber-300 font-bold text-[11px] px-3 py-1.5 rounded-lg hover:bg-stone-800 transition-all">
             Configurar Credenciales
           </button>
         </div>`;
-        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => switchTab("tab-config"));
+        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => {
+          toast.classList.add("hidden");
+          switchTab("tab-config");
+        });
+        toast.querySelector('[data-action="dismiss-creds-toast"]')?.addEventListener("click", () => {
+          credsToastDismissed = true;
+          toast.classList.add("hidden");
+        });
         toast.classList.remove("hidden");
       } else {
         toast.classList.add("hidden");
@@ -2806,11 +3030,75 @@ async function checkMissingCredentials() {
   } catch {}
 }
 
+// Navegación inferior móvil y cierre con Escape de modales/menús
+document.querySelectorAll("[data-mobile-target]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.mobileTarget;
+    if (target === "config") {
+      switchTab("tab-config");
+      setMobileView("module");
+    } else if (target === "map") {
+      switchTab("tab-resumen");
+      setMobileView("map");
+    } else {
+      setMobileView(target);
+    }
+  });
+});
+
+document.querySelectorAll("[data-mobile-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    switchTab(btn.dataset.mobileTab);
+    setMobileView("module");
+  });
+});
+
+$("btn-mobile-modules")?.addEventListener("click", () => {
+  const drawer = $("mobile-modules-drawer");
+  if (!drawer) return;
+  const willOpen = drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !willOpen);
+  $("btn-mobile-modules").setAttribute("aria-expanded", String(willOpen));
+});
+
+$("btn-mobile-telemetry")?.addEventListener("click", () => {
+  $("mobile-modules-drawer")?.classList.add("hidden");
+  $("btn-mobile-modules")?.setAttribute("aria-expanded", "false");
+  openTelemetryModal();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("telemetry-modal") && !$("telemetry-modal").classList.contains("hidden")) {
+    closeTelemetryModal();
+    return;
+  }
+  if ($("reprocess-modal") && !$("reprocess-modal").classList.contains("hidden")) {
+    closeReprocessModal();
+    return;
+  }
+  if ($("mobile-modules-drawer") && !$("mobile-modules-drawer").classList.contains("hidden")) {
+    $("mobile-modules-drawer").classList.add("hidden");
+    $("btn-mobile-modules")?.setAttribute("aria-expanded", "false");
+    $("btn-mobile-modules")?.focus();
+    return;
+  }
+  if ($("profile-dropdown") && !$("profile-dropdown").classList.contains("hidden")) {
+    $("profile-dropdown").classList.add("hidden");
+    $("btn-profile-menu")?.focus();
+    return;
+  }
+  if ($("farm-selector-dropdown") && !$("farm-selector-dropdown").classList.contains("hidden")) {
+    $("farm-selector-dropdown").classList.add("hidden");
+    $("btn-farm-selector-toggle")?.focus();
+  }
+});
+
 // ===== Sincronización del Selector de Parcela =====
 $("select-parcela").addEventListener("change", async () => {
   const fid = $("select-parcela").value;
   if (fid) {
-    localStorage.setItem("agrovision_last_field_id", fid);
+    safeStorageSet("agrovision_last_field_id", fid);
     loadFieldAttributes(fid);
     syncSatelliteIndexControls(fid);
     if (profileId && !isSharedMode) {
@@ -2836,39 +3124,167 @@ $("select-parcela").addEventListener("change", async () => {
   }
 });
 
+let backendRetryInFlight = false;
+
 async function checkBackendStatusWithRetry() {
+  if (isDemoMode || backendRetryInFlight) return;
+  backendRetryInFlight = true;
   const statusEl = $("db-status-text");
-  const delays = [2000, 4000, 6000];
-  for (let attempt = 0; attempt <= delays.length; attempt++) {
-    try {
-      const r = await fetch(apiUrl("/status"));
-      if (r.ok) {
-        backendOk = true;
-        statusEl.innerText = "Backend conectado";
-        statusEl.classList.replace("text-stone-400", "text-emerald-400");
-        return;
-      }
-      if (r.status < 500 || attempt === delays.length) break;
-    } catch {
-      if (attempt === delays.length) break;
-    }
-    statusEl.innerText = "Despertando backend (puede tardar si el Space estaba dormido)...";
-    await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
-  }
-  backendOk = false;
-  statusEl.innerText = "Backend no disponible";
-}
-
-(async function init() {
-  track("session_start", { w: window.innerWidth, h: window.innerHeight });
-
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const sharedProfileId = hashParams.get("profile");
-
-  await checkBackendStatusWithRetry();
+  const retryBtn = $("btn-retry-backend");
+  if (retryBtn) retryBtn.classList.add("hidden");
 
   try {
-    const r = await fetch(apiUrl("/credentials/status"));
+    for (let attempt = 0; attempt <= BACKEND_RETRY_DELAYS_MS.length; attempt++) {
+      if (isDemoMode) return;
+      try {
+        const r = await apiFetch("/status");
+        if (r.ok) {
+          backendOk = true;
+          statusEl.innerText = "Backend conectado";
+          statusEl.classList.replace("text-stone-300", "text-emerald-400");
+          statusEl.classList.replace("text-stone-400", "text-emerald-400");
+          if (retryBtn) retryBtn.classList.add("hidden");
+          updateStatus();
+          checkMissingCredentials();
+          await refreshParcels();
+          if (!$("section2-chat")?.classList.contains("hidden")) loadChatHistory();
+          return;
+        }
+        if (r.status < 500 || attempt === BACKEND_RETRY_DELAYS_MS.length) break;
+      } catch {
+        if (attempt === BACKEND_RETRY_DELAYS_MS.length) break;
+      }
+      statusEl.innerText = "Despertando backend (puede tardar hasta 2 min si el Space está dormido)…";
+      await new Promise((resolve) => setTimeout(resolve, BACKEND_RETRY_DELAYS_MS[attempt]));
+    }
+    backendOk = false;
+    statusEl.innerText = "Backend no disponible";
+    if (retryBtn) retryBtn.classList.remove("hidden");
+  } finally {
+    backendRetryInFlight = false;
+  }
+}
+
+$("btn-retry-backend")?.addEventListener("click", () => {
+  checkBackendStatusWithRetry();
+});
+
+async function enterDemoMode() {
+  if (isDemoMode) return;
+  modeEpoch += 1;
+  preDemoSnapshot = {
+    storage: snapshotLocalStorage(),
+    parcels: parcels.slice(),
+    sessionId,
+    activeFieldId: $("select-parcela")?.value || "",
+    alertThresholds: { ...alertThresholds },
+  };
+  isDemoMode = true;
+  demoResponder = createDemoResponder();
+  backendOk = true;
+  document.body.classList.add("demo-mode");
+  document.title = `DEMO — ${DEFAULT_TITLE}`;
+  $("demo-banner")?.classList.remove("hidden");
+  $("creds-toast-warning")?.classList.add("hidden");
+  $("btn-retry-backend")?.classList.add("hidden");
+  $("btn-save-creds")?.setAttribute("disabled", "true");
+  $("btn-save-attributes")?.setAttribute("disabled", "true");
+  $("btn-run-query")?.setAttribute("disabled", "true");
+  const statusEl = $("db-status-text");
+  if (statusEl) {
+    statusEl.innerText = "DEMO · Sin conexión al backend";
+    statusEl.className = "text-amber-300";
+  }
+  sessionId = "demo-session";
+  await refreshParcels();
+  const firstId = parcels[0]?.id;
+  if (firstId) {
+    selectParcel(firstId);
+  }
+  switchTab("tab-resumen");
+  if (typeof map !== "undefined" && map) setTimeout(() => map.invalidateSize(), 100);
+}
+
+async function exitDemoMode() {
+  if (!isDemoMode) return;
+  modeEpoch += 1;
+  isDemoMode = false;
+  demoResponder = null;
+  document.body.classList.remove("demo-mode");
+  document.title = DEFAULT_TITLE;
+  $("demo-banner")?.classList.add("hidden");
+  $("btn-save-creds")?.removeAttribute("disabled");
+  $("btn-save-attributes")?.removeAttribute("disabled");
+  $("btn-run-query")?.removeAttribute("disabled");
+  if (location.hash === "#demo") history.replaceState(null, "", "#tab-resumen");
+
+  // Destruir gráficas, KPIs, alertas, formularios y resaltados demo.
+  chartSatelite?.destroy(); chartSatelite = null;
+  chartWeather?.destroy(); chartWeather = null;
+  chartWaterBalance?.destroy(); chartWaterBalance = null;
+  chartAnalysis?.destroy(); chartAnalysis = null;
+  artifactRenderer.destroyAll();
+  weatherRawData = [];
+  if (highlightLayer && map) {
+    try { map.removeLayer(highlightLayer); } catch {}
+    highlightLayer = null;
+  }
+  if ($("kpis-container")) $("kpis-container").innerHTML = "";
+  if ($("alerts-content")) $("alerts-content").innerHTML = '<p class="text-stone-600 text-[11px]">Cargando alertas…</p>';
+  if ($("alerts-count")) $("alerts-count").textContent = "0";
+  if ($("alerts-quick-text")) $("alerts-quick-text").textContent = "Alertas";
+  if ($("chat-history")) {
+    $("chat-history").innerHTML = "";
+    renderSuggestedQuestions($("chat-history"));
+  }
+  clearFieldAttributes();
+
+  // Restaurar estado exacto previo a entrar en demo (incluyendo localStorage).
+  const snap = preDemoSnapshot;
+  preDemoSnapshot = null;
+  if (snap) {
+    restoreLocalStorage(snap.storage);
+    sessionId = snap.sessionId;
+    alertThresholds = { ...snap.alertThresholds };
+    syncAlertThresholdInputs();
+    parcels = snap.parcels.slice();
+  } else {
+    parcels = [];
+  }
+  const sel = $("select-parcela");
+  if (sel) {
+    sel.innerHTML = parcels.length
+      ? parcels.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")
+      : '<option value="">(sin parcelas)</option>';
+    if (snap?.activeFieldId && Array.from(sel.options).some((o) => o.value === snap.activeFieldId)) {
+      sel.value = snap.activeFieldId;
+    }
+  }
+  renderFloatingParcels();
+  renderParcelsOnMap();
+  checkBackendStatusWithRetry();
+}
+
+$("btn-enter-demo")?.addEventListener("click", () => enterDemoMode());
+$("btn-exit-demo")?.addEventListener("click", () => exitDemoMode());
+
+(async function init() {
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  if (location.hash === "#demo") {
+    initMap();
+    await enterDemoMode();
+    return;
+  }
+
+  track("session_start", { w: window.innerWidth, h: window.innerHeight });
+
+  const sharedProfileId = hashParams.get("profile");
+
+  // No bloquear mapa ni interfaz mientras un Space dormido despierta.
+  checkBackendStatusWithRetry();
+
+  try {
+    const r = await apiFetch("/credentials/status");
     if (r.ok) {
       const s = await r.json();
       appEnv = s.env || "development";
@@ -2885,7 +3301,7 @@ async function checkBackendStatusWithRetry() {
     const savedProfileId = localStorage.getItem("agrovision_profile_id");
     if (savedProfileId) {
       try {
-        const r = await fetch(apiUrl(`/profiles/${savedProfileId}`));
+        const r = await apiFetch(`/profiles/${savedProfileId}`);
         if (r.ok) {
           currentProfile = await r.json();
           profileId = currentProfile.id;

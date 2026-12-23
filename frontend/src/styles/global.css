@@ -8,3 +8,124 @@
 body {
   background-color: #faf9f6; /* stone-50 cálido del mockup */
 }
+
+body.demo-mode #main,
+body.demo-mode #sidebar {
+  padding-top: 2.25rem;
+}
+
+/* Foco visible consistente en toda la aplicación (WCAG AA). */
+:focus-visible {
+  outline: 2px solid #059669;
+  outline-offset: 2px;
+}
+
+/* Respeta la preferencia de movimiento reducido del sistema. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Layout móvil de un solo panel (< 1024px); el escritorio >= 1024px no cambia. */
+#mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  body {
+    height: 100dvh;
+    width: 100%;
+    overflow-x: hidden;
+  }
+
+  #sidebar {
+    display: none !important;
+  }
+
+  #main {
+    width: 100%;
+    height: 100dvh;
+    overflow-x: hidden;
+    padding-bottom: 3.75rem;
+  }
+
+  #panel-middle {
+    width: 100% !important;
+    max-width: 100%;
+    border-right: 0;
+  }
+
+  #panel-right {
+    width: 100% !important;
+    max-width: 100%;
+    padding: 0.75rem !important;
+    overflow-x: hidden;
+  }
+
+  #map {
+    height: calc(100dvh - 6rem) !important;
+    min-height: 360px;
+  }
+
+  body[data-mobile-view="map"] #panel-middle {
+    display: none !important;
+  }
+  body[data-mobile-view="map"] #panel-right {
+    display: block !important;
+  }
+
+  body[data-mobile-view="chat"] #panel-right {
+    display: none !important;
+  }
+  body[data-mobile-view="chat"] #panel-middle {
+    display: flex !important;
+  }
+  body[data-mobile-view="chat"] #section2-form,
+  body[data-mobile-view="chat"] #section2-creator {
+    display: none !important;
+  }
+  body[data-mobile-view="chat"] #section2-chat {
+    display: flex !important;
+  }
+
+  body[data-mobile-view="module"] #panel-middle {
+    display: none !important;
+  }
+  body[data-mobile-view="module"] #panel-right {
+    display: block !important;
+  }
+
+  body[data-mobile-view="parcel"] #panel-right {
+    display: none !important;
+  }
+  body[data-mobile-view="parcel"] #panel-middle {
+    display: flex !important;
+  }
+  body[data-mobile-view="parcel"] #section2-chat,
+  body[data-mobile-view="parcel"] #section2-creator {
+    display: none !important;
+  }
+  body[data-mobile-view="parcel"] #section2-form {
+    display: block !important;
+  }
+
+  #mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  #mobile-bottom-nav button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* Evitar desbordamientos en tablas y tarjetas dentro de 360px */
+  .tab-content {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+}

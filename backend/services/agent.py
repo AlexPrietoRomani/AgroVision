@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import LLMConfig
 from backend.db import repositories as repo
-from backend.services.tools import TOOL_DISPATCH, TOOLS_SCHEMA
+from backend.services.tools import EMPTY_VALUES, TOOL_DISPATCH, TOOLS_SCHEMA
 
 _MAX_TOOL_ROUNDS = 4
 _MAX_HISTORY = 20
@@ -77,7 +77,9 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
         "devuelto: no los calcules ni los estimes. "
         "No inventes dosis, productos ni diagnósticos: sin datos que los respalden no los "
         "propongas. Distingue los datos de las causas posibles, que presentas solo como "
-        "hipótesis a confirmar en campo."
+        "hipótesis a confirmar en campo. "
+        "Para alertas, riesgos o heladas usa ver_alertas. Si una herramienta dice que algo "
+        "no se evaluó, dilo y no concluyas que todo está bien."
     )
     if current_field:
         prompt += (
@@ -194,7 +196,17 @@ def _parse_args(name: str, raw: str) -> dict:
     args = json.loads(raw or "{}")
     if not isinstance(args, dict):
         raise TypeError("se esperaba un objeto JSON")
-    args = {key: value for key, value in args.items() if value is not None}
+    args = {
+        key: value
+        for key, value in args.items()
+        if value is not None
+        # field_name lo resuelve la herramienta: puede haber una parcela llamada "None".
+        and not (
+            key not in (*schema["required"], "field_name")
+            and isinstance(value, str)
+            and value.lower() in EMPTY_VALUES
+        )
+    }
     if unknown := set(args) - set(schema["properties"]):
         raise TypeError(f"argumentos desconocidos: {', '.join(sorted(unknown))}")
     if missing := set(schema["required"]) - set(args):
@@ -202,7 +214,7 @@ def _parse_args(name: str, raw: str) -> dict:
 
     for key, value in args.items():
         spec = schema["properties"][key]
-        if spec["type"] == "array":
+        if "array" in spec["type"]:
             if not isinstance(value, list):
                 raise TypeError(f"'{key}' debe ser una lista")
             if not spec["minItems"] <= len(value) <= spec["maxItems"]:
@@ -215,7 +227,7 @@ def _parse_args(name: str, raw: str) -> dict:
         if not all(isinstance(item, str) for item in items):
             raise TypeError(f"'{key}' debe ser texto")
         if "enum" in spec and not set(items) <= set(spec["enum"]):
-            raise ValueError(f"'{key}' solo admite: {', '.join(spec['enum'])}")
+            raise ValueError(f"'{key}' solo admite: {', '.join(filter(None, spec['enum']))}")
 
     for key in ("start_date", "end_date"):
         if key in args:

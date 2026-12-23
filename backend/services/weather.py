@@ -42,6 +42,23 @@ _HOURLY_VARS = (
 )
 
 
+_STALE = dt.timedelta(hours=24)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def _observed(rows: list[dict], now: dt.datetime) -> list[dict]:
+    """El archivo de Open-Meteo rellena horas futuras: eso no está observado."""
+    return [r for r in rows if repositories._parse_timestamp(r["timestamp"]) <= now]
+
+
+def _last_with_data(rows: list[dict]) -> dt.datetime | None:
+    stamps = [r["timestamp"] for r in rows if r.get("temperature_2m") is not None]
+    return repositories._parse_timestamp(stamps[-1]) if stamps else None
+
+
 def _default_range() -> tuple[str, str]:
     """Devuelve el rango por defecto (últimos 5 años) como fechas ISO."""
     end = dt.date.today()
@@ -100,7 +117,7 @@ async def fetch_and_persist_weather(
     Consulta Open-Meteo, procesa los datos horarios y los persiste en la BD.
 
     Returns:
-        list[dict]: La lista de diccionarios insertada (datos horarios).
+        list[dict]: La lista de diccionarios insertada (datos horarios, nunca futuros).
     """
     _logger.info(
         "Consultando API Open-Meteo (archive) para parcela %s (rango: %s a %s, lat=%s, lon=%s)",
@@ -169,6 +186,8 @@ async def fetch_and_persist_weather(
             }
         )
 
+    records = _observed(records, _now())
+
     _logger.info(
         "Persistiendo %d registros horarios de clima en la base de datos para %s",
         len(records),
@@ -191,6 +210,9 @@ async def weather_series(
 ) -> list[dict]:
     """
     Orquesta la obtención del clima horario (BD o API) y devuelve la serie mensual o cruda.
+
+    Solo devuelve horas ya transcurridas. Si el rango llega a hoy y el último dato tiene más
+    de 24 h, pide la cola; si falla, devuelve lo guardado.
     """
     field = await repositories.get_field(session, field_id)
     if not field:
@@ -208,8 +230,11 @@ async def weather_series(
         raw,
     )
 
+    now = _now()
     # Chequear si ya tenemos datos en ese rango (aprox) en la base de datos
-    db_records = await repositories.get_weather_series(session, field_id, start, end)
+    db_records = _observed(
+        await repositories.get_weather_series(session, field_id, start, end), now
+    )
     _logger.info("Leídos %d registros horarios de la BD para parcela %s", len(db_records), field_id)
 
     # Calcular las horas esperadas aproximadas entre start y end
@@ -217,6 +242,12 @@ async def weather_series(
     end_dt = repositories._parse_timestamp(end)
     if isinstance(end, str) and len(end) == 10 and end_dt:
         end_dt = dt.datetime.combine(end_dt.date(), dt.time.max).replace(tzinfo=dt.UTC)
+
+    reaches_today = bool(end_dt) and end_dt.date() >= now.date()
+    if end_dt:
+        end_dt = min(end_dt, now)
+    if start_dt and end_dt and start_dt > end_dt:
+        return []
 
     if start_dt and end_dt:
         expected_hours = int((end_dt - start_dt).total_seconds() / 3600) + 1
@@ -228,10 +259,9 @@ async def weather_series(
     incomplete = len(db_records) < expected_hours * 0.9
     if not incomplete and start_dt and end_dt:
         day = dt.timedelta(days=1)
-        settled = min(end_dt, dt.datetime.now(dt.UTC) - 7 * day)
+        settled = min(end_dt, now - 7 * day)
         first = repositories._parse_timestamp(db_records[0]["timestamp"])
-        with_data = [r for r in db_records if r.get("temperature_2m") is not None]
-        last = repositories._parse_timestamp(with_data[-1]["timestamp"]) if with_data else None
+        last = _last_with_data(db_records)
         incomplete = first > start_dt + day or last is None or last < settled - day
 
     # Forzar descarga desde Open-Meteo si faltan datos en BD
@@ -245,6 +275,26 @@ async def weather_series(
         db_records = await fetch_and_persist_weather(
             session, field_id, lat=field.lat, lon=field.lon, start=start, end=end
         )
+    elif reaches_today and (last := _last_with_data(db_records)) and now - last > _STALE:
+        try:
+            tail = await fetch_and_persist_weather(
+                session,
+                field_id,
+                lat=field.lat,
+                lon=field.lon,
+                start=last.date().isoformat(),
+                end=now.date().isoformat(),
+            )
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as error:
+            _logger.warning(
+                "No se pudo actualizar el clima de %s: %s", field_id, type(error).__name__
+            )
+        else:
+            merged = {repositories._parse_timestamp(r["timestamp"]): r for r in db_records}
+            for row in tail:
+                stamp = row["timestamp"]
+                merged[stamp] = {**row, "timestamp": stamp.isoformat()}
+            db_records = [merged[stamp] for stamp in sorted(merged)]
 
     if raw:
         return db_records
