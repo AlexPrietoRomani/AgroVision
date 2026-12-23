@@ -23,7 +23,36 @@ let backendOk = false;
 let appEnv = "development";
 let isDemoMode = false;
 let demoResponder = null;
+let modeEpoch = 0;
+let preDemoSnapshot = null;
 const DEFAULT_TITLE = document.title;
+
+function snapshotLocalStorage() {
+  const copy = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k !== null) copy[k] = localStorage.getItem(k);
+    }
+  } catch {}
+  return copy;
+}
+
+function restoreLocalStorage(snapshot) {
+  try {
+    localStorage.clear();
+    if (snapshot) {
+      for (const [k, v] of Object.entries(snapshot)) {
+        if (v !== null) localStorage.setItem(k, v);
+      }
+    }
+  } catch {}
+}
+
+function safeStorageSet(key, value) {
+  if (isDemoMode) return;
+  try { localStorage.setItem(key, value); } catch {}
+}
 
 async function apiFetch(path, opts = {}) {
   if (isDemoMode && demoResponder) {
@@ -897,6 +926,25 @@ function renderAlertsPanel(payload) {
       ? "px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300 text-[11px] font-bold"
       : "px-2 py-0.5 rounded-full bg-stone-200 text-stone-900 text-[11px] font-bold";
 
+  const quickBtn = $("alerts-quick-badge");
+  const quickText = $("alerts-quick-text");
+  if (quickBtn && quickText) {
+    if (state === "error") {
+      quickText.textContent = "Alertas: error";
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-red-900 text-white border border-red-700 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    } else if (state === "has_alerts") {
+      const extra = notEvaluated.length ? ` · ${notEvaluated.length} pend.` : "";
+      quickText.textContent = `${alerts.length} alerta${alerts.length === 1 ? "" : "s"}${extra}`;
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-red-900 text-white border border-red-700 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    } else if (state === "pending_only") {
+      quickText.textContent = `${notEvaluated.length} sin evaluar`;
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-amber-400 text-stone-950 border border-amber-500 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    } else {
+      quickText.textContent = "Sin alertas";
+      quickBtn.className = "absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-emerald-900 text-white border border-emerald-700 shadow-lg text-xs font-bold flex items-center gap-1.5";
+    }
+  }
+
   if (state === "error") {
     container.innerHTML = `<div class="rounded-lg border border-red-300 bg-red-50 text-red-900 p-2.5 flex items-center justify-between gap-2 text-[11px]">
       <span><i class="fa-solid fa-circle-xmark mr-1" aria-hidden="true"></i>Error al consultar alertas: ${esc(error)}</span>
@@ -966,6 +1014,7 @@ function renderAlertsPanel(payload) {
 async function loadAlerts() {
   const container = $("alerts-content");
   if (!container) return;
+  const epochAtStart = modeEpoch;
   syncAlertThresholdInputs();
   const q = new URLSearchParams({
     drop_pct: String(alertThresholds.drop_pct),
@@ -973,17 +1022,25 @@ async function loadAlerts() {
   });
   try {
     const r = await api(`/alerts?${q.toString()}`);
+    if (epochAtStart !== modeEpoch) return;
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
+      if (epochAtStart !== modeEpoch) return;
       renderAlertsPanel({ error: err.detail || `HTTP ${r.status}` });
       return;
     }
     const data = await r.json();
+    if (epochAtStart !== modeEpoch) return;
     renderAlertsPanel(data);
   } catch (e) {
+    if (epochAtStart !== modeEpoch) return;
     renderAlertsPanel({ error: describeNetworkError(e) });
   }
 }
+
+$("alerts-quick-badge")?.addEventListener("click", () => {
+  $("alerts-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
 
 $("alerts-thresholds-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -991,7 +1048,9 @@ $("alerts-thresholds-form")?.addEventListener("submit", (e) => {
     drop_pct: $("alert-drop-pct")?.value,
     frost_c: $("alert-frost-c")?.value,
   });
-  saveThresholds(typeof localStorage !== "undefined" ? localStorage : null, alertThresholds);
+  if (!isDemoMode) {
+    saveThresholds(typeof localStorage !== "undefined" ? localStorage : null, alertThresholds);
+  }
   loadAlerts();
 });
 
@@ -1997,6 +2056,15 @@ async function loadWeather() {
       return;
     }
 
+    // Fijar selector de día histórico al último día con datos (elimina fecha fija 2026-06-19).
+    const picker = $("historical-date-picker");
+    if (picker) {
+      const days = [...new Set(weatherRawData.map((r) => r.date.split("T")[0]).filter(Boolean))].sort();
+      if (days.length && (!picker.value || !days.includes(picker.value))) {
+        picker.value = days[days.length - 1];
+      }
+    }
+
     // Calculate Campaign Agronomic KPIs
     // GDD (Base 10°C): sum of daily max(0, (max_temp + min_temp)/2 - 10)
     const dailyTempsMap = new Map();
@@ -2147,9 +2215,12 @@ async function loadAnalysis() {
 }
 
 // ===== Reprocesar Modal =====
+let lastFocusedBeforeReprocess = null;
+
 function showReprocessModal(preselectIndex = null) {
   const fid = $("select-parcela").value;
   if (!fid) return notify("Selecciona una parcela", "");
+  lastFocusedBeforeReprocess = document.activeElement;
   const indices = getParcelIndices(fid);
   setCheckedIndices(".reprocess-index-checkbox", indices);
   if (VALID_INDICES.includes(preselectIndex)) {
@@ -2162,11 +2233,16 @@ function showReprocessModal(preselectIndex = null) {
   $("reprocess-modal").classList.add("flex");
   $("reprocess-status").classList.add("hidden");
   $("reprocess-status").innerText = "";
+  $("btn-cancel-reprocess")?.focus();
   track("reprocess_modal_open", { field_id: fid, indices });
 }
 function closeReprocessModal() {
   $("reprocess-modal").classList.add("hidden");
   $("reprocess-modal").classList.remove("flex");
+  if (lastFocusedBeforeReprocess && typeof lastFocusedBeforeReprocess.focus === "function") {
+    lastFocusedBeforeReprocess.focus();
+    lastFocusedBeforeReprocess = null;
+  }
 }
 $("btn-reprocess").addEventListener("click", () => showReprocessModal());
 $("btn-close-reprocess").addEventListener("click", closeReprocessModal);
@@ -3029,7 +3105,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if ($("reprocess-modal") && !$("reprocess-modal").classList.contains("hidden")) {
-    $("reprocess-modal").classList.add("hidden");
+    closeReprocessModal();
     return;
   }
   if ($("mobile-modules-drawer") && !$("mobile-modules-drawer").classList.contains("hidden")) {
@@ -3053,7 +3129,7 @@ document.addEventListener("keydown", (e) => {
 $("select-parcela").addEventListener("change", async () => {
   const fid = $("select-parcela").value;
   if (fid) {
-    localStorage.setItem("agrovision_last_field_id", fid);
+    safeStorageSet("agrovision_last_field_id", fid);
     loadFieldAttributes(fid);
     syncSatelliteIndexControls(fid);
     if (profileId && !isSharedMode) {
@@ -3126,6 +3202,14 @@ $("btn-retry-backend")?.addEventListener("click", () => {
 
 async function enterDemoMode() {
   if (isDemoMode) return;
+  modeEpoch += 1;
+  preDemoSnapshot = {
+    storage: snapshotLocalStorage(),
+    parcels: parcels.slice(),
+    sessionId,
+    activeFieldId: $("select-parcela")?.value || "",
+    alertThresholds: { ...alertThresholds },
+  };
   isDemoMode = true;
   demoResponder = createDemoResponder();
   backendOk = true;
@@ -3142,6 +3226,7 @@ async function enterDemoMode() {
     statusEl.innerText = "DEMO · Sin conexión al backend";
     statusEl.className = "text-amber-300";
   }
+  sessionId = "demo-session";
   await refreshParcels();
   const firstId = parcels[0]?.id;
   if (firstId) {
@@ -3153,6 +3238,7 @@ async function enterDemoMode() {
 
 async function exitDemoMode() {
   if (!isDemoMode) return;
+  modeEpoch += 1;
   isDemoMode = false;
   demoResponder = null;
   document.body.classList.remove("demo-mode");
@@ -3162,8 +3248,49 @@ async function exitDemoMode() {
   $("btn-save-attributes")?.removeAttribute("disabled");
   $("btn-run-query")?.removeAttribute("disabled");
   if (location.hash === "#demo") history.replaceState(null, "", "#tab-resumen");
-  parcels = [];
-  startNewChatSession();
+
+  // Destruir gráficas, KPIs, alertas, formularios y resaltados demo.
+  chartSatelite?.destroy(); chartSatelite = null;
+  chartWeather?.destroy(); chartWeather = null;
+  chartWaterBalance?.destroy(); chartWaterBalance = null;
+  chartAnalysis?.destroy(); chartAnalysis = null;
+  artifactRenderer.destroyAll();
+  weatherRawData = [];
+  if (highlightLayer && map) {
+    try { map.removeLayer(highlightLayer); } catch {}
+    highlightLayer = null;
+  }
+  if ($("kpis-container")) $("kpis-container").innerHTML = "";
+  if ($("alerts-content")) $("alerts-content").innerHTML = '<p class="text-stone-600 text-[11px]">Cargando alertas…</p>';
+  if ($("alerts-count")) $("alerts-count").textContent = "0";
+  if ($("alerts-quick-text")) $("alerts-quick-text").textContent = "Alertas";
+  if ($("chat-history")) {
+    $("chat-history").innerHTML = "";
+    renderSuggestedQuestions($("chat-history"));
+  }
+  clearFieldAttributes();
+
+  // Restaurar estado exacto previo a entrar en demo (incluyendo localStorage).
+  const snap = preDemoSnapshot;
+  preDemoSnapshot = null;
+  if (snap) {
+    restoreLocalStorage(snap.storage);
+    sessionId = snap.sessionId;
+    alertThresholds = { ...snap.alertThresholds };
+    syncAlertThresholdInputs();
+    parcels = snap.parcels.slice();
+  } else {
+    parcels = [];
+  }
+  const sel = $("select-parcela");
+  if (sel) {
+    sel.innerHTML = parcels.length
+      ? parcels.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")
+      : '<option value="">(sin parcelas)</option>';
+    if (snap?.activeFieldId && Array.from(sel.options).some((o) => o.value === snap.activeFieldId)) {
+      sel.value = snap.activeFieldId;
+    }
+  }
   renderFloatingParcels();
   renderParcelsOnMap();
   checkBackendStatusWithRetry();
