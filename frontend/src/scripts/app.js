@@ -6,9 +6,11 @@ import { esc } from "./escape.js";
 import { renderMarkdown } from "./markdown.js";
 import { createArtifactRenderer } from "./artifacts.js";
 import { loadOrCreateSessionId, resetSessionId } from "./session.js";
+import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
+let llmState = createEmptyLlmState();
 let parcels = [];
 let drawnGeojson = null;
 let map = null, drawnItems = null, parcelsLayer = null;
@@ -46,14 +48,38 @@ async function sha256(message) {
 const $ = (id) => document.getElementById(id);
 
 function authHeaders() {
-  const h = {};
-  if (creds.groq) h["X-User-Groq-Key"] = creds.groq;
+  const h = { ...buildLlmHeaders(llmState) };
   if (creds.copId) h["X-User-Copernicus-Id"] = creds.copId;
   if (creds.copSecret) h["X-User-Copernicus-Secret"] = creds.copSecret;
   if (creds.sbUrl) h["X-User-Supabase-Url"] = creds.sbUrl;
   if (creds.sbKey) h["X-User-Supabase-Key"] = creds.sbKey;
   if (creds.dbUrl) h["X-User-Database-Url"] = creds.dbUrl;
   return h;
+}
+
+function syncLlmProviderUI(providerId) {
+  const provider = getLlmProvider(providerId);
+  if ($("in-llm-provider")) $("in-llm-provider").value = provider.id;
+  if ($("llm-key-label")) $("llm-key-label").textContent = `API Key de ${provider.label}`;
+  if ($("in-llm-key")) {
+    $("in-llm-key").placeholder = provider.keyPlaceholder;
+    $("in-llm-key").value = llmState.keys[provider.id] || "";
+  }
+  if ($("in-llm-model")) {
+    $("in-llm-model").placeholder = provider.defaultModel;
+    $("in-llm-model").value = llmState.models[provider.id] || "";
+  }
+  if ($("llm-privacy-notice")) $("llm-privacy-notice").textContent = provider.privacyNotice;
+  if ($("llm-key-link")) {
+    $("llm-key-link").href = provider.keyUrl;
+    $("llm-key-link").textContent = `Obtener clave de ${provider.label}`;
+  }
+}
+
+function persistCurrentLlmInputs() {
+  const current = getLlmProvider(llmState.provider).id;
+  if ($("in-llm-key")) llmState.keys[current] = $("in-llm-key").value.trim();
+  if ($("in-llm-model")) llmState.models[current] = $("in-llm-model").value.trim();
 }
 
 function notify(title, body) {
@@ -81,7 +107,7 @@ function updateStatus() {
         return;
       }
       const missing = [];
-      if (!s.groq) missing.push("Groq");
+      if (!s.groq) missing.push(getLlmProvider(llmState.provider).label);
       if (!s.copernicus) missing.push("Copernicus");
       if (!s.supabase) missing.push("Supabase");
       if (missing.length === 0) {
@@ -2454,10 +2480,21 @@ async function connectUserDatabase() {
   }
 }
 
+$("in-llm-provider")?.addEventListener("change", (e) => {
+  persistCurrentLlmInputs();
+  llmState.provider = getLlmProvider(e.target.value).id;
+  syncLlmProviderUI(llmState.provider);
+  updateStatus();
+  checkMissingCredentials();
+});
+syncLlmProviderUI(llmState.provider);
+
 $("btn-save-creds").addEventListener("click", async () => {
-  creds = { groq: $("in-groq").value, copId: $("in-copid").value, copSecret: $("in-copsecret").value, sbUrl: $("in-sburl").value, sbKey: $("in-sbkey").value, dbUrl: $("cred-db-url").value };
-  const n = Object.values(creds).filter(Boolean).length;
-  track("creds_set", { count: n });
+  persistCurrentLlmInputs();
+  creds = { copId: $("in-copid").value, copSecret: $("in-copsecret").value, sbUrl: $("in-sburl").value, sbKey: $("in-sbkey").value, dbUrl: $("cred-db-url").value };
+  const llmKeyCount = Object.values(llmState.keys).filter(Boolean).length;
+  const n = Object.values(creds).filter(Boolean).length + llmKeyCount;
+  track("creds_set", { count: n, provider: llmState.provider });
   $("creds-state").innerText = `${n} llave(s) activas (se borran al refrescar)`;
   notify("Credenciales en sesión", `${n} llave(s) activas solo en esta sesión.`);
   updateStatus();
@@ -2582,7 +2619,8 @@ function logout() {
   profileId = null;
   currentProfile = null;
   creds = {};
-  $("in-groq").value = "";
+  llmState = createEmptyLlmState();
+  syncLlmProviderUI(llmState.provider);
   $("in-copid").value = "";
   $("in-copsecret").value = "";
   $("in-sburl").value = "";
@@ -2726,11 +2764,12 @@ async function checkMissingCredentials() {
 
     if (appEnv === "production") {
       const missing = [];
-      const hasGroq = creds.groq || s.groq;
+      const providerLabel = getLlmProvider(llmState.provider).label;
+      const hasLlm = Boolean(llmState.keys[llmState.provider] || s.groq);
       const hasCop = (creds.copId && creds.copSecret) || s.copernicus;
       const hasSb = Boolean(creds.dbUrl || (creds.sbUrl && creds.sbKey) || s.supabase);
 
-      if (!hasGroq) missing.push("Groq API Key");
+      if (!hasLlm) missing.push(`API Key de ${providerLabel}`);
       if (!hasCop) missing.push("Copernicus Credentials");
       if (!hasSb) missing.push("Supabase Connection");
 
