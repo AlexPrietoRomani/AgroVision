@@ -255,12 +255,15 @@ export function createDemoDataset(todayIso) {
       sumList.push({ date: dt, temp_mean_c: meanT, precip_mm: precip });
 
       if (day <= 30) {
+        const nowMs = Date.now();
         for (let h = 0; h < 24; h += 1) {
           const hh = String(h).padStart(2, "0");
+          const ts = `${dt}T${hh}:00:00Z`;
+          if (Date.parse(ts) > nowMs) continue;
           const tempH = Number((meanT + 3.5 * Math.sin(((h - 6) / 24) * Math.PI * 2)).toFixed(1));
           const rh = Math.round(62 - 14 * Math.sin(((h - 6) / 24) * Math.PI * 2));
           rawList.push({
-            timestamp: `${dt}T${hh}:00:00`,
+            timestamp: ts,
             temperature_2m: tempH,
             relative_humidity_2m: rh,
             soil_temperature_0_to_7cm: Number((meanT - 1.2).toFixed(1)),

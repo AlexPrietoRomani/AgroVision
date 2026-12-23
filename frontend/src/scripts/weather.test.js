@@ -13,6 +13,9 @@ import {
   findLatestValidDay,
   formatCoverageNote,
   emptyHourRecord,
+  toLocalDay,
+  toLocalHour,
+  toLocalStamp,
 } from "./weather.js";
 
 describe("weather null-safe helpers", () => {
@@ -73,5 +76,30 @@ describe("weather null-safe helpers", () => {
     for (const v of Object.values(empty)) {
       assert.equal(v, null);
     }
+  });
+
+  it("converts UTC Z timestamps to local day, hour, and stamp consistently", () => {
+    // 2026-12-23T02:00:00Z is 2026-12-22 21:00 in America/Lima (UTC-5)
+    const ts = "2026-12-23T02:00:00Z";
+    const d = new Date(ts);
+    const expectedDay = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    assert.equal(toLocalDay(ts), expectedDay);
+    assert.equal(toLocalHour(ts), d.getHours());
+    assert.equal(toLocalStamp(ts), `${expectedDay} ${String(d.getHours()).padStart(2, "0")}:00`);
+    if (process.env.TZ === "America/Lima") {
+      assert.equal(toLocalDay(ts), "2026-12-22");
+      assert.equal(toLocalHour(ts), 21);
+      assert.equal(toLocalStamp(ts), "2026-12-22 21:00");
+    }
+  });
+
+  it("ignores future records when finding latest valid observation", () => {
+    const nowMs = Date.parse("2026-12-23T01:00:00Z");
+    const recs = [
+      { date: "2026-12-22T23:00:00Z", temp_c: 18.0 },
+      { date: "2026-12-23T01:00:00Z", temp_c: 16.5 },
+      { date: "2026-12-23T05:00:00Z", temp_c: 14.0 },
+    ];
+    assert.deepEqual(findLatestValidRecord(recs, "temp_c", { nowMs }), recs[1]);
   });
 });

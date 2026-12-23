@@ -23,6 +23,9 @@ import {
   findLatestValidDay,
   formatCoverageNote,
   emptyHourRecord,
+  toLocalDay,
+  toLocalHour,
+  toLocalStamp,
 } from "./weather.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
@@ -1326,26 +1329,16 @@ function getAggregatedData() {
     const datePicker = $("historical-date-picker");
     let selectedDateStr = datePicker ? datePicker.value : "";
     if (!selectedDateStr) {
-      // Default to latest date with non-null temperature
-      selectedDateStr = findLatestValidDay(weatherRawData, "temp_c") || (weatherRawData[weatherRawData.length - 1]?.date || "").split("T")[0];
+      // Default to latest local date with non-null temperature (not in the future)
+      selectedDateStr = findLatestValidDay(weatherRawData, "temp_c", { nowMs: Date.now() }) || toLocalDay(weatherRawData[weatherRawData.length - 1]?.date);
       if (datePicker && selectedDateStr) datePicker.value = selectedDateStr;
     }
 
-    const filtered = weatherRawData.filter(r => {
-      if (!r.date) return false;
-      const d = new Date(r.date);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const dateStr = String(d.getDate()).padStart(2, "0");
-      return `${y}-${m}-${dateStr}` === selectedDateStr;
-    });
+    const filtered = weatherRawData.filter(r => r.date && toLocalDay(r.date) === selectedDateStr);
 
     // Produce 24 points (hours 0-23); missing hours stay null (never fake 0 °C).
     const hoursData = Array.from({ length: 24 }, (_, hour) => {
-      const match = filtered.find(r => {
-        if (!r.date) return false;
-        return new Date(r.date).getHours() === hour;
-      });
+      const match = filtered.find(r => toLocalHour(r.date) === hour);
       return match || emptyHourRecord();
     });
 
@@ -1354,10 +1347,11 @@ function getAggregatedData() {
     return { labels, rawRecords: hoursData, mode: 'horario', coverageNote: formatCoverageNote(validHours, 24) };
 
   } else if (currentGranularity === 'diario') {
-    // Group by day YYYY-MM-DD
+    // Group by local day YYYY-MM-DD
     const dailyMap = new Map();
     weatherRawData.forEach(r => {
-      const day = r.date.split("T")[0];
+      const day = toLocalDay(r.date);
+      if (!day) return;
       if (!dailyMap.has(day)) dailyMap.set(day, []);
       dailyMap.get(day).push(r);
     });
@@ -1453,7 +1447,7 @@ function getAggregatedData() {
       const meanVPD = meanValid(vpds);
 
       return {
-        weekIndex,
+        weekIndex: wIdx,
         maxTemp,
         minTemp,
         meanTemp,
@@ -1481,8 +1475,8 @@ function renderDynamicKPIs() {
 
   if (data.mode === 'horario') {
     const list = data.rawRecords || [];
-    const currentRec = findLatestValidRecord(list, "temp_c") || {};
-    const stamp = currentRec.date ? currentRec.date.replace("T", " ").slice(0, 16) : "sin dato";
+    const currentRec = findLatestValidRecord(list, "temp_c", { nowMs: Date.now() }) || {};
+    const stamp = currentRec.date ? toLocalStamp(currentRec.date) : "sin dato";
     const soilPct = isFiniteNum(currentRec.soil_moisture_0_to_7cm_m3_m3) ? currentRec.soil_moisture_0_to_7cm_m3_m3 * 100 : null;
     const vpdVal = calculateVPD(currentRec.temp_c, currentRec.relative_humidity_percentage);
 
@@ -1719,7 +1713,7 @@ function drawBottomWeatherChart() {
   });
 
   const sortedWeeks = Array.from(weeklyMap.keys()).sort((a, b) => a - b);
-  const labelsSemanas = sortedWeeks.map(w => `Sem <sup></sup>${w}`);
+  const labelsSemanas = sortedWeeks.map(w => `Sem ${w}`);
   let datasets = [];
   let yTitleLeft = '';
   let yTitleRight = '';
@@ -1911,7 +1905,7 @@ function drawBottomWeatherChart() {
   }
 
   const scalesConfig = {
-    x: { grid: { color: '#f3f4f6' } },
+    x: { grid: { color: '#f3f4f6' }, ticks: { autoSkip: true, maxTicksLimit: 10, maxRotation: 30, font: { size: 9 } } },
     y: {
       type: 'linear',
       display: true,
@@ -2024,11 +2018,12 @@ async function loadWeather() {
       return;
     }
 
-    // Fijar selector de día histórico al último día con temperatura no nula.
+    // Fijar selector de día histórico al último día local con temperatura no nula (no futuro).
     const picker = $("historical-date-picker");
     if (picker) {
-      const latestDay = findLatestValidDay(weatherRawData, "temp_c");
-      const validDays = [...new Set(weatherRawData.filter((r) => isFiniteNum(r.temp_c)).map((r) => r.date.split("T")[0]).filter(Boolean))];
+      const nowMs = Date.now();
+      const latestDay = findLatestValidDay(weatherRawData, "temp_c", { nowMs });
+      const validDays = [...new Set(weatherRawData.filter((r) => isFiniteNum(r.temp_c)).map((r) => toLocalDay(r.date)).filter(Boolean))];
       if (latestDay && (!picker.value || !validDays.includes(picker.value))) {
         picker.value = latestDay;
       }
@@ -2038,7 +2033,8 @@ async function loadWeather() {
     // GDD (Base 10°C): sum of daily max(0, (max_temp + min_temp)/2 - 10)
     const dailyTempsMap = new Map();
     weatherRawData.forEach(r => {
-      const day = r.date.split("T")[0];
+      const day = toLocalDay(r.date);
+      if (!day) return;
       if (!dailyTempsMap.has(day)) dailyTempsMap.set(day, []);
       dailyTempsMap.get(day).push(r.temp_c);
     });
@@ -2108,10 +2104,10 @@ async function loadWeather() {
       const selectBottom = $("bottom-chart-filter-select");
       if (selectBottom) selectBottom.value = "water_balance";
 
-      // Set historical date picker to latest day with non-null temperature
+      // Set historical date picker to latest local day with non-null temperature (not future)
       const datePicker = $("historical-date-picker");
       if (datePicker && weatherRawData.length) {
-        const latestDate = findLatestValidDay(weatherRawData, "temp_c");
+        const latestDate = findLatestValidDay(weatherRawData, "temp_c", { nowMs: Date.now() });
         if (latestDate) datePicker.value = latestDate;
       }
 
