@@ -22,10 +22,13 @@ from backend.services.tools import TOOLS_SCHEMA, _describe_trend, _in_range
 
 
 def test_esquema_y_despacho_coinciden() -> None:
-    """Cada herramienta declarada tiene implementación y exige elegir parcela(s)."""
+    """Cada herramienta declarada tiene implementación y exige elegir parcela(s), salvo alertas."""
     names = {t["function"]["name"] for t in TOOLS_SCHEMA}
-    assert names == set(tools.TOOL_DISPATCH) and len(names) == 8
+    assert names == set(tools.TOOL_DISPATCH) and len(names) == 9
     for tool in TOOLS_SCHEMA:
+        if tool["function"]["name"] == "ver_alertas":
+            assert not tool["function"]["parameters"]["required"]
+            continue
         assert {"field_name", "field_names"} & set(tool["function"]["parameters"]["required"])
 
 

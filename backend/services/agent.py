@@ -77,7 +77,9 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
         "devuelto: no los calcules ni los estimes. "
         "No inventes dosis, productos ni diagnósticos: sin datos que los respalden no los "
         "propongas. Distingue los datos de las causas posibles, que presentas solo como "
-        "hipótesis a confirmar en campo."
+        "hipótesis a confirmar en campo. "
+        "Para alertas, riesgos o heladas usa ver_alertas. Si una herramienta dice que algo "
+        "no se evaluó, dilo y no concluyas que todo está bien."
     )
     if current_field:
         prompt += (

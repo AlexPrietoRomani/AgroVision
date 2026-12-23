@@ -8,7 +8,7 @@ Herramientas tipadas del agente RAG (function calling). El LLM no inventa datos:
 qué función llamar y nuestro código la ejecuta contra la BD / clima real y devuelve el
 resultado para que redacte. Herramientas de consulta (tendencia de índices, clima y
 densidad, esta última en desarrollo) y de visualización (gráfica, tabla, comparación,
-mapa y resumen), que además devuelven un artefacto para la UI. El modelo solo elige
+mapa, resumen y alertas), que además devuelven un artefacto para la UI. El modelo solo elige
 parcelas, variables y fechas: los valores salen siempre de la BD o de Open-Meteo.
 
 Alineación de series: los índices tienen un punto por pasada del satélite y el clima es
@@ -24,7 +24,7 @@ Estructura Interna:
     - `_describe_trend`: formateo puro de la tendencia NDVI (testeable sin BD).
     - `get_vegetation_index_trend` / `get_weather_context` / `get_field_planting_density`.
     - `mostrar_grafica` / `mostrar_tabla` / `comparar_parcelas` / `mostrar_mapa` /
-      `resumen_parcela`: devuelven (texto para el modelo, artefacto).
+      `resumen_parcela` / `ver_alertas`: devuelven (texto para el modelo, artefacto).
 
 Entradas / Dependencias:
     - `backend.db.repositories`, `backend.services.weather`.
@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.schemas import VALID_SATELLITE_INDICES
 from backend.db import repositories as repo
-from backend.services import weather
+from backend.services import alerts, weather
 
 _VARIABLES: dict[str, tuple[str, str]] = {
     **{index: (index.upper(), "") for index in VALID_SATELLITE_INDICES},
@@ -55,6 +55,7 @@ _VARIABLES: dict[str, tuple[str, str]] = {
 _MAX_POINTS = 400
 _MAX_ROWS = 100
 _MAX_PARCELS = 6
+_MAX_ALERT_LINES = 20
 
 
 def _in_range(date_value: object, start: str | None, end: str | None) -> bool:
@@ -360,6 +361,52 @@ async def resumen_parcela(session: AsyncSession, field_name: str) -> str | tuple
     return f"Ficha mostrada al usuario: {title}. {text}", table
 
 
+async def ver_alertas(
+    session: AsyncSession, field_name: str | None = None
+) -> str | tuple[str, dict]:
+    """Alertas de caída de índice y helada de una parcela o de todas."""
+    if field_name:
+        fields = await _find_fields(session, [field_name])
+        if isinstance(fields, str):
+            return fields
+    else:
+        fields = await repo.list_fields(session)
+    if not fields:
+        return "No hay parcelas registradas: no se evaluó ninguna alerta."
+    result = await alerts.build_alerts(session, fields)
+
+    def lines(items: list[str]) -> str:
+        more = f" (y {len(items) - _MAX_ALERT_LINES} más)" if len(items) > _MAX_ALERT_LINES else ""
+        return " | ".join(items[:_MAX_ALERT_LINES]) + more
+
+    found = result["alerts"]
+    text = "No hay alertas en lo que se pudo evaluar."
+    if found:
+        text = f"Alertas: {lines([a['field_name'] + ': ' + a['message'] for a in found])}"
+    if missing := result["not_evaluated"]:
+        detail = lines([f"{n['field_name']} ({n['type']}) {n['reason']}" for n in missing])
+        text += f" No evaluado (no significa que esté bien): {detail}"
+    if not found:
+        return text
+    rows = [
+        [
+            a["field_name"],
+            "Helada (°C)" if a["type"] == "helada" else f"Caída de {a['variable'].upper()}",
+            a["severity"],
+            a["date"],
+            a["value"],
+            a["threshold"],
+        ]
+        for a in found
+    ]
+    title = f"Alertas de {', '.join(f.name for f in fields)}" if field_name else "Alertas"
+    if len(rows) > _MAX_ROWS:
+        title += f" ({_MAX_ROWS} de {len(rows)})"
+        rows = rows[:_MAX_ROWS]
+    columns = ["Parcela", "Tipo", "Severidad", "Fecha", "Valor", "Umbral"]
+    return text, {"type": "table", "title": title, "columns": columns, "rows": rows}
+
+
 _NAME = {"type": "string", "description": "Nombre de la parcela"}
 _START = {"type": "string", "description": "Inicio YYYY-MM-DD (opcional)"}
 _END = {"type": "string", "description": "Fin YYYY-MM-DD (opcional)"}
@@ -438,6 +485,12 @@ TOOLS_SCHEMA: list[dict] = [
         ["field_name"],
         field_name=_NAME,
     ),
+    _tool(
+        "ver_alertas",
+        "Alertas de caída de índices y riesgo de helada (7 días). Sin parcela: todas.",
+        [],
+        field_name=_NAME,
+    ),
 ]
 
 TOOL_DISPATCH = {
@@ -451,5 +504,6 @@ TOOL_DISPATCH = {
         mostrar_tabla,
         mostrar_mapa,
         resumen_parcela,
+        ver_alertas,
     )
 }
