@@ -111,6 +111,8 @@ uv run python -u -m uvicorn backend.main:app --reload --port 8000 --log-level in
 
 Despliegue a **Hugging Face Spaces**: `.\scripts\deploy_hf.ps1 -Force` (ver [`docs/ejecucion.md`](docs/ejecucion.md) §5).
 
+Opcional: la UI también puede servirse desde **AWS Amplify** contra el backend del Space ([`docs/ejecucion.md`](docs/ejecucion.md) §5.7).
+
 Detalle completo (credenciales por módulo, migraciones, troubleshooting): **[`docs/ejecucion.md`](docs/ejecucion.md)**.
 
 ## Credenciales BYOK (capa gratuita)

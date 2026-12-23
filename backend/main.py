@@ -134,13 +134,6 @@ def create_app() -> FastAPI:
         version=settings.model_version,
         lifespan=lifespan,
     )
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(settings.allowed_origins),
-        allow_methods=["*"],
-        allow_headers=["*"],  # necesario para las cabeceras BYOK X-User-*
-    )
-
     # Rate limiting (anti-abuso/DDoS) sobre /api + cabeceras de seguridad en todo.
     # Por proceso/en memoria: defensa en profundidad junto al borde del host (HF Spaces).
     limiter = SlidingWindowRateLimiter(settings.rate_limit_per_min, window_seconds=60.0)
@@ -154,10 +147,24 @@ def create_app() -> FastAPI:
                     content={"detail": "Demasiadas peticiones. Inténtalo de nuevo en un momento."},
                     headers={"Retry-After": "60", **_SECURITY_HEADERS},
                 )
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # Sin esto el 500 sale por encima de CORS y otro origen solo ve "fallo de red".
+            _logger.exception("Error no controlado en %s", request.url.path)
+            response = JSONResponse(status_code=500, content={"detail": "Error interno."})
         for key, value in _SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
         return response
+
+    # Se añade al final para envolver al anterior: así el 429 y el 500 llevan CORS y los
+    # preflight se responden sin consumir cupo.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.allowed_origins),
+        allow_methods=["*"],
+        allow_headers=["*"],  # necesario para las cabeceras BYOK X-User-*
+    )
 
     app.include_router(fields_router)  # Creación de Parcelas
     app.include_router(ndvi_router)  # Teledetección NDVI (legacy)
