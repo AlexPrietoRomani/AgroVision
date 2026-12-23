@@ -133,14 +133,14 @@ Supabase provee la base de datos PostgreSQL con PostGIS, la API REST/PostgREST y
   DEV_GROQ_API_KEY=gsk_placeholder_groq_key
   GROQ_MODEL=openai/gpt-oss-120b   # opcional; debe soportar tool calling
   ```
-- **Errores del asistente:** 401 (llave rechazada), 402 (sin saldo), 429 (límite de uso; respeta `Retry-After`), 502 (el proveedor no respondió, p. ej. un modelo retirado). El mensaje nombra al proveedor.
+- **Errores del asistente:** 401 (llave rechazada), 402 (sin saldo), 429 (límite de uso o modelo gratuito saturado; respeta `Retry-After`), 503 (modelo saturado), 504 (sin respuesta en 120 s: elige un modelo más rápido), 502 (el proveedor no respondió, p. ej. un modelo retirado). El mensaje nombra al proveedor.
 
 **Otro proveedor (Google u OpenRouter).** En la app, cada usuario elige proveedor y pega su llave. En desarrollo local puedes usar el entorno (tiene prioridad sobre `DEV_GROQ_API_KEY`):
 
 ```bash
 LLM_PROVIDER=google        # groq | google | openrouter
 LLM_API_KEY=<tu-llave>
-LLM_MODEL=                 # vacío = gemini-helium / google/gemma-4-31b-it:free
+LLM_MODEL=                 # vacío = gemini-3.5-flash-lite / nvidia/nemotron-3.5-lightning:free
 ```
 
 | Proveedor | Llave | A tener en cuenta (nivel gratuito) |
