@@ -1,6 +1,6 @@
 # Fase 11 — Chat Estable, Render Seguro y CI
 
-## [/] Fase 11 — Chat Estable, Render Seguro y CI
+## [X] Fase 11 — Chat Estable, Render Seguro y CI
 
 <!-- indice-fase:inicio -->
 
@@ -70,4 +70,4 @@
 ---
 
 > **Verificación del coordinador (2026-12-22):** 212 tests en verde; chat y clima con Groq real sobre PostGIS desechable; `READ ONLY`, tope de 1000 filas y timeout comprobados en PostgreSQL; navegador real sin ejecución de HTML externo; 7 hashes SRI recalculados.
-> **Pendiente para cerrar la Fase:** primera ejecución de CI en GitHub (requiere push autorizado por el usuario).
+> **CI remoto:** en verde en el PR #5.

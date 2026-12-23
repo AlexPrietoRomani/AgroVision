@@ -18,7 +18,7 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 - **Teledetección multiespectral:** Sentinel-2, 5 índices (NDVI/EVI/SAVI/NDWI/NDRE), serie mensual 5 años
 - **Persistencia climática horaria:** historial de 13 variables del clima guardadas en base de datos (Open-Meteo)
 - **Perfiles y sesión:** gestión de preferencias y modos de sesión (efímera, guardada temporal y compartida read-only)
-- **Asistente RAG acotado:** chat conversacional con Groq/Llama 3 contextualizado por la parcela activa
+- **Asistente RAG acotado:** chat conversacional con el proveedor de LLM que elijas (Groq, Google u OpenRouter) contextualizado por la parcela activa; muestra gráficas, tablas y mapa con datos reales de la BD
 - **Explorador de Datos:** consultas SQL directas a tablas de Supabase + diagrama ER interactivo
 - **Reproceso:** recálculo de índices espectrales y clima por parcela
 - **Telemetría:** visor de eventos de sesión (memoria o BD)
@@ -37,9 +37,9 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 | **Creación de Parcelas** | ✅ | Dibujo de polígonos (EPSG:4326) con Leaflet-draw |
 | **Teledetección** | ✅ | Sentinel-2, 5 índices espectrales + clima |
 | **Conteo por Dron** |  | Modelo YOLO/RF-DETR — pendiente publicación |
-| **Asistente Agéntico** | ✅ | Chat RAG con Groq/Llama 3 |
+| **Asistente Agéntico** | ✅ | Chat RAG (Groq, Google u OpenRouter): gráficas, tablas y mapa como herramientas |
 | **Explorador de Datos** | ✅ | Consultas SQL directas + diagrama ER interactivo |
-| **Credenciales** | ✅ | BYOK efímero (Supabase, Copernicus, Groq) |
+| **Credenciales** | ✅ | BYOK efímero (Supabase, Copernicus, proveedor de LLM) |
 | **Telemetría** | ✅ | Visor de eventos de sesión |
 
 ## Capturas
@@ -60,7 +60,7 @@ Astro + Tailwind (UI estática)  ──fetch /api──►  FastAPI (monolito mo
    servida por el gateway en /                    ├─ /api/fields    (parcelas)        ├─ Sentinel Hub / Copernicus (5 índices)
    (1 contenedor en HF Spaces)                    ├─ /api/vegetation, /api/ndvi       ├─ Open-Meteo (clima horario en DB)
                                                   ├─ /api/chat      (RAG acotado)     ├─ user_profiles  (perfiles agrónomo)
-                                                  ├─ /api/profiles  (CRUD perfiles)   └─ Groq / Llama 3 (LLM)
+                                                  ├─ /api/profiles  (CRUD perfiles)   └─ Groq | Google | OpenRouter (LLM)
                                                   ├─ /api/events    (telemetría)
                                                   ├─ /api/data      (explorador SQL)
                                                   └─ /api/count     (conteo, en desarrollo)
@@ -119,7 +119,7 @@ Detalle completo (credenciales por módulo, migraciones, troubleshooting): **[`d
 |----------|----------|------------------------|
 | **Supabase** (PostGIS) | Parcelas, Teledetección, Resumen | `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
 | **Copernicus CDSE** | NDVI satelital + heatmap | `DEV_COPERNICUS_CLIENT_ID`, `DEV_COPERNICUS_CLIENT_SECRET` |
-| **Groq** | Asistente RAG | `DEV_GROQ_API_KEY` |
+| **Groq**, **Google** u **OpenRouter** | Asistente RAG | `DEV_GROQ_API_KEY` o `LLM_PROVIDER` + `LLM_API_KEY` |
 | Open-Meteo | Clima | — (sin llave) |
 
 La app abre **sin** credenciales; cada módulo se activa al poner su llave (en `.env` local o en la pestaña *Credenciales*).

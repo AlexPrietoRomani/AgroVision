@@ -1,19 +1,68 @@
 ---
-// Consola de chat del agente RAG con historial de la sesión.
+// Consola de chat del agente RAG con historial de la sesión y soporte de artefactos.
 ---
 
 <!-- Vista 2: Chat Assistant (Oculto por defecto) -->
-<div id="section2-chat" class="hidden flex-1 flex flex-col h-full bg-stone-50">
-  <div class="bg-stone-900 text-white px-4 py-2 flex items-center justify-between shrink-0">
-    <span class="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse"></span>
-    <h4 class="font-bold text-[10px] font-mono">Asistente AgroVisión</h4>
-    <span class="text-[8px] text-stone-400">Contexto Sincronizado</span>
+<div id="section2-chat" class="hidden flex-1 min-h-0 flex flex-col bg-stone-50 overflow-hidden">
+  <div class="bg-stone-900 text-white px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse shrink-0" aria-hidden="true"></span>
+      <h4 class="font-bold text-[11px] font-mono truncate">Asistente AgroVisión</h4>
+    </div>
+    <button
+      id="btn-new-chat"
+      type="button"
+      aria-label="Nueva conversación"
+      class="px-2 py-0.5 rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 text-[10px] font-semibold shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+    >Nueva conversación</button>
   </div>
-  <div id="chat-history" class="flex-1 p-3 overflow-y-auto space-y-3 text-xs">
-    <p class="text-stone-500">Pregúntame sobre el NDVI, el clima o la densidad de tus parcelas.</p>
+  <div id="chat-history" class="flex-1 min-h-0 p-3 overflow-y-auto overflow-x-hidden space-y-3 text-xs">
+    <p class="text-stone-600">Pregúntame sobre el NDVI, el clima o la densidad de tus parcelas.</p>
+  </div>
+  <div id="chat-typing" class="hidden px-3 py-1.5 text-[11px] text-stone-700 bg-stone-100 border-t border-stone-200 flex items-center gap-2 shrink-0" role="status" aria-live="polite">
+    <span class="inline-flex gap-1" aria-hidden="true">
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-700 animate-bounce"></span>
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-700 animate-bounce" style="animation-delay: 120ms"></span>
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-700 animate-bounce" style="animation-delay: 240ms"></span>
+    </span>
+    <span>Escribiendo...</span>
   </div>
   <div class="p-2 border-t border-stone-200 bg-white flex gap-1.5 shrink-0">
-    <input id="chat-input" type="text" placeholder="Preguntar al asistente..." class="flex-grow p-2 border border-stone-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500" />
-    <button id="btn-chat" class="bg-stone-900 hover:bg-stone-800 text-white font-bold px-3 py-2 rounded text-xs">Enviar</button>
+    <input
+      id="chat-input"
+      type="text"
+      placeholder="Preguntar al asistente..."
+      aria-label="Mensaje para el asistente"
+      class="flex-grow min-w-0 p-2 border border-stone-300 rounded text-xs text-stone-900 placeholder:text-stone-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+    />
+    <button
+      id="btn-chat"
+      type="button"
+      class="bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded text-xs shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+    >Enviar</button>
   </div>
 </div>
+
+<!-- Diálogo nativo para ampliar gráficas y tablas del chat -->
+<dialog
+  id="artifact-dialog"
+  aria-labelledby="artifact-dialog-title"
+  class="m-auto w-[min(92vw,960px)] max-h-[88vh] rounded-xl border border-stone-300 bg-white p-0 shadow-2xl backdrop:bg-stone-950/60"
+>
+  <div class="flex flex-col max-h-[88vh]">
+    <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-stone-200 bg-stone-50 shrink-0">
+      <h3 id="artifact-dialog-title" class="text-sm font-bold text-stone-900 truncate"></h3>
+      <div class="flex items-center gap-2 shrink-0">
+        <div id="artifact-dialog-actions" class="flex items-center gap-1.5"></div>
+        <form method="dialog">
+          <button
+            type="submit"
+            aria-label="Cerrar vista ampliada"
+            class="px-2.5 py-1 rounded border border-stone-300 bg-white hover:bg-stone-100 text-stone-800 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+          >Cerrar</button>
+        </form>
+      </div>
+    </div>
+    <div id="artifact-dialog-body" class="p-4 overflow-y-auto overflow-x-auto space-y-3"></div>
+  </div>
+</dialog>

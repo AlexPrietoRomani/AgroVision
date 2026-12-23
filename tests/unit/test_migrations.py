@@ -81,8 +81,7 @@ def test_schema_creates_postgis_and_spatial_index() -> None:
     sql = _normalized(_read_sql())
     assert "create extension if not exists postgis" in sql
     assert (
-        "create index if not exists fields_geom_gist_idx "
-        "on public.fields using gist (geom)" in sql
+        "create index if not exists fields_geom_gist_idx on public.fields using gist (geom)" in sql
     )
 
 
@@ -121,9 +120,7 @@ def test_schema_declares_integrity_constraints() -> None:
     assert "check (index_type in ('ndvi', 'evi', 'savi', 'ndwi', 'ndre'))" in sql
     assert "check (role in ('user', 'assistant'))" in sql
     assert "check (count >= 0)" in sql
-    assert (
-        "check (session_mode in ('ephemeral', 'saved', 'shared'))" in sql
-    )
+    assert "check (session_mode in ('ephemeral', 'saved', 'shared'))" in sql
 
 
 def test_schema_enables_rls_on_every_table() -> None:
@@ -150,3 +147,14 @@ def test_schema_enables_rls_on_every_table() -> None:
 def test_normalize_dsn_for_asyncpg(raw_dsn: str, expected_dsn: str) -> None:
     """El DSN de SQLAlchemy se convierte al formato nativo de asyncpg."""
     assert _normalize_dsn(raw_dsn) == expected_dsn
+
+
+def test_migration_0003_anade_artifacts_de_forma_idempotente() -> None:
+    """`chat_messages.artifacts` se añade sin romper re-ejecuciones ni filas existentes."""
+    path = MIGRATIONS_DIR / "0003_chat_message_artifacts.sql"
+    sql = _normalized(_without_comments(path.read_text(encoding="utf-8")))
+    assert sql.startswith("begin;") and sql.endswith("commit;")
+    assert (
+        "alter table public.chat_messages add column if not exists artifacts jsonb "
+        "not null default '[]'::jsonb;" in sql
+    )

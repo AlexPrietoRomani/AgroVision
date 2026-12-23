@@ -3,14 +3,19 @@
  * mapa Leaflet, gráficos Chart.js, modales y llamadas al gateway.
  */
 import { esc } from "./escape.js";
+import { renderMarkdown } from "./markdown.js";
+import { createArtifactRenderer } from "./artifacts.js";
+import { loadOrCreateSessionId, resetSessionId } from "./session.js";
+import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
+let llmState = createEmptyLlmState();
 let parcels = [];
 let drawnGeojson = null;
 let map = null, drawnItems = null, parcelsLayer = null;
 let chartResumen = null, chartSatelite = null, chartWeather = null, chartAnalysis = null;
-const sessionId = "sess-" + Math.random().toString(36).slice(2);
+let sessionId = loadOrCreateSessionId(typeof localStorage !== "undefined" ? localStorage : null);
 let backendOk = false;
 let appEnv = "development";
 
@@ -43,14 +48,44 @@ async function sha256(message) {
 const $ = (id) => document.getElementById(id);
 
 function authHeaders() {
-  const h = {};
-  if (creds.groq) h["X-User-Groq-Key"] = creds.groq;
+  const h = { ...buildLlmHeaders(llmState) };
   if (creds.copId) h["X-User-Copernicus-Id"] = creds.copId;
   if (creds.copSecret) h["X-User-Copernicus-Secret"] = creds.copSecret;
   if (creds.sbUrl) h["X-User-Supabase-Url"] = creds.sbUrl;
   if (creds.sbKey) h["X-User-Supabase-Key"] = creds.sbKey;
   if (creds.dbUrl) h["X-User-Database-Url"] = creds.dbUrl;
   return h;
+}
+
+function syncLlmProviderUI(providerId) {
+  const provider = getLlmProvider(providerId);
+  if ($("in-llm-provider")) $("in-llm-provider").value = provider.id;
+  if ($("llm-key-label")) $("llm-key-label").textContent = `API Key de ${provider.label}`;
+  if ($("in-llm-key")) {
+    $("in-llm-key").placeholder = provider.keyPlaceholder;
+    $("in-llm-key").value = llmState.keys[provider.id] || "";
+  }
+  if ($("in-llm-model")) {
+    $("in-llm-model").placeholder = provider.defaultModel;
+    $("in-llm-model").value = llmState.models[provider.id] || "";
+  }
+  const datalist = $("llm-model-suggestions");
+  if (datalist) {
+    datalist.innerHTML = provider.suggestedModels
+      .map((m) => `<option value="${esc(m.value)}">${esc(m.label)}</option>`)
+      .join("");
+  }
+  if ($("llm-privacy-notice")) $("llm-privacy-notice").textContent = provider.privacyNotice;
+  if ($("llm-key-link")) {
+    $("llm-key-link").href = provider.keyUrl;
+    $("llm-key-link").textContent = `Obtener clave de ${provider.label}`;
+  }
+}
+
+function persistCurrentLlmInputs() {
+  const current = getLlmProvider(llmState.provider).id;
+  if ($("in-llm-key")) llmState.keys[current] = $("in-llm-key").value.trim();
+  if ($("in-llm-model")) llmState.models[current] = $("in-llm-model").value.trim();
 }
 
 function notify(title, body) {
@@ -78,7 +113,7 @@ function updateStatus() {
         return;
       }
       const missing = [];
-      if (!s.groq) missing.push("Groq");
+      if (!s.llm) missing.push(getLlmProvider(s.llm_provider || llmState.provider).label);
       if (!s.copernicus) missing.push("Copernicus");
       if (!s.supabase) missing.push("Supabase");
       if (missing.length === 0) {
@@ -2036,51 +2071,237 @@ $("btn-run-reprocess").addEventListener("click", async () => {
 });
 
 // ===== Chat =====
-function appendChat(who, text, tools) {
+const SUGGESTED_CHAT_QUESTIONS = [
+  "Muéstrame la gráfica de NDVI de los últimos 6 meses",
+  "Haz una tabla comparando mis parcelas",
+  "Muéstrame mis parcelas en el mapa",
+  "Dame un resumen agronómico de esta parcela",
+];
+
+let highlightLayer = null;
+let highlightTimer = null;
+let chatLoadSeq = 0;
+
+function highlightParcelsOnMap(fieldIds) {
+  const ids = Array.isArray(fieldIds) ? new Set(fieldIds) : new Set();
+  if (!ids.size) return;
+  const targets = parcels.filter((p) => ids.has(p.id) && p.geojson);
+  if (!targets.length) {
+    return notify("Sin geometría", "Las parcelas indicadas no tienen polígono cargado.");
+  }
+
+  const active = document.querySelector(".tab-content.active")?.id;
+  if (active !== "tab-resumen") switchTab("tab-resumen");
+
+  const applyHighlight = () => {
+    initMap();
+    if (!map) return;
+    if (highlightTimer) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
+    if (highlightLayer) {
+      try { map.removeLayer(highlightLayer); } catch {}
+      highlightLayer = null;
+    }
+    const fc = {
+      type: "FeatureCollection",
+      features: targets.map((p) => ({
+        type: "Feature",
+        properties: { id: p.id, name: p.name },
+        geometry: p.geojson,
+      })),
+    };
+    highlightLayer = L.geoJSON(fc, {
+      style: { color: "#f59e0b", weight: 4, fillColor: "#f59e0b", fillOpacity: 0.25 },
+      onEachFeature: (f, layer) => layer.bindPopup(esc(f.properties.name)),
+    }).addTo(map);
+    try { map.fitBounds(highlightLayer.getBounds(), { maxZoom: 15, padding: [30, 30] }); } catch {}
+    highlightTimer = setTimeout(() => {
+      if (highlightLayer && map) {
+        try { map.removeLayer(highlightLayer); } catch {}
+        highlightLayer = null;
+      }
+    }, 8000);
+  };
+
+  if (map) applyHighlight();
+  else setTimeout(applyHighlight, 80);
+}
+
+const artifactRenderer = createArtifactRenderer({
+  getChartCtor: () => window.Chart,
+  onShowMap: highlightParcelsOnMap,
+  getParcelName: (id) => parcels.find((p) => p.id === id)?.name || id,
+});
+
+function renderSuggestedQuestions(container) {
+  const wrap = document.createElement("div");
+  wrap.className = "space-y-2";
+
+  const intro = document.createElement("p");
+  intro.className = "text-stone-600 leading-relaxed";
+  intro.textContent = "Pregúntame sobre el NDVI, el clima o tus parcelas. Prueba con:";
+  wrap.appendChild(intro);
+
+  const list = document.createElement("div");
+  list.className = "flex flex-col gap-1.5";
+  SUGGESTED_CHAT_QUESTIONS.forEach((q) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className =
+      "text-left px-2.5 py-2 rounded-lg border border-stone-300 bg-white hover:bg-emerald-50 hover:border-emerald-500 text-stone-800 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600";
+    btn.textContent = q;
+    btn.addEventListener("click", () => {
+      $("chat-input").value = q;
+      sendChat();
+    });
+    list.appendChild(btn);
+  });
+  wrap.appendChild(list);
+  container.appendChild(wrap);
+}
+
+function appendChat(who, text, tools, artifacts) {
   const div = document.createElement("div");
   const mine = who === "user";
-  div.className = "p-3 rounded border max-w-[85%] " + (mine ? "bg-white border-stone-200 ml-auto text-right" : "bg-stone-900 text-stone-100 border-stone-800 text-left");
-  div.innerHTML = `<p class="font-bold text-[9px] uppercase mb-1 ${mine ? "text-stone-500" : "text-emerald-400"}">${mine ? "🧑 Tú" : "🤖 Asistente"}${tools && tools.length ? " · " + tools.map(esc).join(", ") : ""}</p><p class="leading-relaxed whitespace-pre-wrap">${esc(text)}</p>`;
-  $("chat-history").appendChild(div); $("chat-history").scrollTop = 1e9;
+  const hasArtifacts = !mine && Array.isArray(artifacts) && artifacts.length > 0;
+  div.className =
+    "p-2.5 rounded-lg border min-w-0 break-words " +
+    (mine
+      ? "bg-white border-stone-300 text-stone-900 ml-auto text-right max-w-[88%]"
+      : `bg-stone-900 text-stone-100 border-stone-800 text-left ${hasArtifacts ? "w-full" : "max-w-[92%]"}`);
+
+  const header = document.createElement("p");
+  header.className = `font-bold text-[10px] uppercase mb-1 ${mine ? "text-stone-600" : "text-emerald-300"}`;
+  header.textContent = `${mine ? "Tú" : "Asistente"}${tools && tools.length ? " · " + tools.join(", ") : ""}`;
+  div.appendChild(header);
+
+  if (mine) {
+    const p = document.createElement("p");
+    p.className = "leading-relaxed whitespace-pre-wrap break-words";
+    p.textContent = text == null ? "" : String(text);
+    div.appendChild(p);
+  } else {
+    const body = document.createElement("div");
+    body.className = "space-y-1.5 text-[12px] leading-relaxed break-words";
+    body.innerHTML = renderMarkdown(text);
+    div.appendChild(body);
+    if (hasArtifacts) {
+      artifactRenderer.renderArtifacts(artifacts, div);
+    }
+  }
+
+  const historyEl = $("chat-history");
+  historyEl.appendChild(div);
+  historyEl.scrollTop = historyEl.scrollHeight;
 }
+
+function setChatBusy(busy) {
+  const btn = $("btn-chat");
+  const typing = $("chat-typing");
+  if (btn) btn.disabled = busy;
+  if (typing) typing.classList.toggle("hidden", !busy);
+}
+
 async function loadChatHistory() {
   const historyEl = $("chat-history");
-  historyEl.innerHTML = '<span class="text-xs text-stone-500">Cargando historial...</span>';
+  if (!historyEl) return;
+  const seq = ++chatLoadSeq;
+  artifactRenderer.destroyAll();
+  historyEl.innerHTML = '<span class="text-xs text-stone-600">Cargando historial...</span>';
   const fid = $("select-parcela")?.value || "";
   try {
-    let url = "/chat/history/" + sessionId;
-    if (fid) url += "?field_id=" + fid;
+    let url = "/chat/history/" + encodeURIComponent(sessionId);
+    if (fid) url += "?field_id=" + encodeURIComponent(fid);
     const r = await api(url);
+    if (seq !== chatLoadSeq) return;
     if (r.ok) {
       const data = await r.json();
+      if (seq !== chatLoadSeq) return;
       historyEl.innerHTML = "";
-      if (data.length === 0) {
-        historyEl.innerHTML = `<p class="text-stone-500">Pregúntame sobre el NDVI, el clima o la densidad de tus parcelas.</p>`;
+      if (!Array.isArray(data) || data.length === 0) {
+        renderSuggestedQuestions(historyEl);
       } else {
         data.forEach((msg) => {
-          appendChat(msg.role, msg.content);
+          appendChat(msg.role, msg.content, null, msg.artifacts);
         });
       }
     } else {
-      historyEl.innerHTML = '<p class="text-stone-500">Error al cargar historial.</p>';
+      historyEl.innerHTML = '<p class="text-stone-600">Error al cargar historial.</p>';
     }
   } catch (e) {
-    historyEl.innerHTML = `<p class="text-stone-500">Error de red al cargar historial: ${esc(e)}</p>`;
+    if (seq !== chatLoadSeq) return;
+    historyEl.innerHTML = `<p class="text-stone-600">Error de red al cargar historial: ${esc(e)}</p>`;
   }
 }
+
 async function sendChat() {
-  const msg = $("chat-input").value.trim(); if (!msg) return;
-  const fid = $("select-parcela")?.value || null;
-  track("chat_send", { len: msg.length, field_id: fid });
-  appendChat("user", msg); $("chat-input").value = "";
+  const input = $("chat-input");
+  const msg = input.value.trim();
+  if (!msg || $("btn-chat")?.disabled) return;
+  const reqFieldId = $("select-parcela")?.value || null;
+  const reqSessionId = sessionId;
+  track("chat_send", { len: msg.length, field_id: reqFieldId });
+
+  // Quitar sugerencias iniciales al enviar el primer mensaje.
+  const historyEl = $("chat-history");
+  if (historyEl && historyEl.children.length === 1 && !historyEl.querySelector("[data-msg-role]")) {
+    const first = historyEl.firstElementChild;
+    if (first && first.querySelector("button")) historyEl.innerHTML = "";
+  }
+
+  appendChat("user", msg);
+  input.value = "";
+  setChatBusy(true);
   try {
-    const r = await api("/chat", { method: "POST", body: JSON.stringify({ session_id: sessionId, message: msg, field_id: fid }) });
-    if (r.ok) { const d = await r.json(); appendChat("assistant", d.reply, (d.tool_logs || []).map((t) => t.tool)); }
-    else { const e = await r.json().catch(() => ({})); appendChat("assistant", "Error: " + (e.detail || r.status)); }
-  } catch (e) { appendChat("assistant", "Error de red: " + e); }
+    const r = await api("/chat", {
+      method: "POST",
+      body: JSON.stringify({ session_id: reqSessionId, message: msg, field_id: reqFieldId }),
+    });
+    const sameConversation =
+      sessionId === reqSessionId && (($("select-parcela")?.value || null) === reqFieldId);
+    if (!sameConversation) return;
+    if (r.ok) {
+      const d = await r.json();
+      appendChat(
+        "assistant",
+        d.reply,
+        (d.tool_logs || []).map((t) => t.tool),
+        d.artifacts,
+      );
+    } else {
+      const e = await r.json().catch(() => ({}));
+      appendChat("assistant", "Error: " + (e.detail || r.status));
+    }
+  } catch (e) {
+    const sameConversation =
+      sessionId === reqSessionId && (($("select-parcela")?.value || null) === reqFieldId);
+    if (sameConversation) appendChat("assistant", "Error de red: " + e);
+  } finally {
+    setChatBusy(false);
+  }
 }
+function startNewChatSession() {
+  chatLoadSeq += 1;
+  sessionId = resetSessionId(typeof localStorage !== "undefined" ? localStorage : null);
+  artifactRenderer.destroyAll();
+  const historyEl = $("chat-history");
+  if (historyEl) {
+    historyEl.innerHTML = "";
+    renderSuggestedQuestions(historyEl);
+  }
+  const telId = $("telemetry-session-id");
+  if (telId) telId.innerText = sessionId;
+  setChatBusy(false);
+}
+
 $("btn-chat").addEventListener("click", sendChat);
 $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+$("btn-new-chat")?.addEventListener("click", () => {
+  startNewChatSession();
+  track("chat_new_session", {});
+});
 
 // ===== Telemetría Modal =====
 function openTelemetryModal() {
@@ -2269,10 +2490,21 @@ async function connectUserDatabase() {
   }
 }
 
+$("in-llm-provider")?.addEventListener("change", (e) => {
+  persistCurrentLlmInputs();
+  llmState.provider = getLlmProvider(e.target.value).id;
+  syncLlmProviderUI(llmState.provider);
+  updateStatus();
+  checkMissingCredentials();
+});
+syncLlmProviderUI(llmState.provider);
+
 $("btn-save-creds").addEventListener("click", async () => {
-  creds = { groq: $("in-groq").value, copId: $("in-copid").value, copSecret: $("in-copsecret").value, sbUrl: $("in-sburl").value, sbKey: $("in-sbkey").value, dbUrl: $("cred-db-url").value };
-  const n = Object.values(creds).filter(Boolean).length;
-  track("creds_set", { count: n });
+  persistCurrentLlmInputs();
+  creds = { copId: $("in-copid").value, copSecret: $("in-copsecret").value, sbUrl: $("in-sburl").value, sbKey: $("in-sbkey").value, dbUrl: $("cred-db-url").value };
+  const llmKeyCount = Object.values(llmState.keys).filter(Boolean).length;
+  const n = Object.values(creds).filter(Boolean).length + llmKeyCount;
+  track("creds_set", { count: n, provider: llmState.provider });
   $("creds-state").innerText = `${n} llave(s) activas (se borran al refrescar)`;
   notify("Credenciales en sesión", `${n} llave(s) activas solo en esta sesión.`);
   updateStatus();
@@ -2397,7 +2629,9 @@ function logout() {
   profileId = null;
   currentProfile = null;
   creds = {};
-  $("in-groq").value = "";
+  llmState = createEmptyLlmState();
+  syncLlmProviderUI(llmState.provider);
+  startNewChatSession();
   $("in-copid").value = "";
   $("in-copsecret").value = "";
   $("in-sburl").value = "";
@@ -2541,11 +2775,12 @@ async function checkMissingCredentials() {
 
     if (appEnv === "production") {
       const missing = [];
-      const hasGroq = creds.groq || s.groq;
+      const providerLabel = getLlmProvider(s.llm_provider || llmState.provider).label;
+      const hasLlm = Boolean(llmState.keys[llmState.provider] || s.llm);
       const hasCop = (creds.copId && creds.copSecret) || s.copernicus;
       const hasSb = Boolean(creds.dbUrl || (creds.sbUrl && creds.sbKey) || s.supabase);
 
-      if (!hasGroq) missing.push("Groq API Key");
+      if (!hasLlm) missing.push(`API Key de ${providerLabel}`);
       if (!hasCop) missing.push("Copernicus Credentials");
       if (!hasSb) missing.push("Supabase Connection");
 
@@ -2594,6 +2829,10 @@ $("select-parcela").addEventListener("change", async () => {
   else if (active === "tab-weather") loadWeather();
   else if (active === "tab-analysis") loadAnalysis();
   else loadResumen();
+
+  if (!$("section2-chat")?.classList.contains("hidden")) {
+    loadChatHistory();
+  }
 });
 
 (async function init() {

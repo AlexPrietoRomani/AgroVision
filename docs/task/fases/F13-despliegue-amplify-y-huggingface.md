@@ -13,6 +13,7 @@
 ### [ ] SF13.2 — Backend multi-origen
 - [ ] T13.2.1 — `ALLOWED_ORIGINS` documentado y probado con preflight de cabeceras `X-User-*`.
 - [ ] T13.2.2 — `APP_ENV=production` explícito en las imágenes de despliegue.
+- [ ] T13.2.4 — Nginx del despliegue separado espera 130 s en `/api/` (el chat admite 120 s).
 - [ ] T13.2.3 — Guía paso a paso en `docs/ejecucion.md`.
 - **AC:** [ ] build con y sin `PUBLIC_API_URL` · [ ] origen no permitido rechazado · [ ] Space actual sin cambios de comportamiento.
 

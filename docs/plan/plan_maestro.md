@@ -396,7 +396,7 @@ La persistencia detallada se documenta en `docs/db/diseno_db.md`.
 ---
 
 ### Fase 11 — Chat Estable, Render Seguro y CI
-- **Estado:** [/] Implementada y verificada en local (2026-12-22); falta CI remoto.
+- **Estado:** [X] Verificada en local y con CI en verde (PR #5, 2026-12-22).
 - **Macro-objetivo:** Reparar `POST /api/chat`, impedir ejecución de HTML externo y añadir CI.
 - **Sub fases:** SF11.1 — Backend del chat, consultas de solo lectura y CI; SF11.2 — Render seguro en la UI.
 - **Detalle, AC y tests:** [`fases/F11-chat-estable-seguro-y-ci.md`](../task/fases/F11-chat-estable-seguro-y-ci.md).
@@ -404,7 +404,7 @@ La persistencia detallada se documenta en `docs/db/diseno_db.md`.
 ---
 
 ### Fase 12 — Chat con Gráficas, Tablas y Mapa como Herramientas
-- **Estado:** [ ] Pendiente.
+- **Estado:** [X] Verificada en local con proveedores reales (2026-12-22).
 - **Macro-objetivo:** El modelo elige qué mostrar, el servidor aporta los datos reales y la UI los dibuja.
 - **Sub fases:** SF12.1 — Herramientas y contrato en backend; SF12.2 — Render de artefactos en la UI.
 - **Detalle, AC y tests:** [`fases/F12-chat-con-graficas-y-tablas.md`](../task/fases/F12-chat-con-graficas-y-tablas.md).

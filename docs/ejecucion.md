@@ -11,7 +11,7 @@
 > **BYOK vs local:** Las variables de Supabase, Copernicus y Groq son *Bring Your Own Key* — las introduces por sesión (cabeceras `X-User-*`) y no se persisten en la imagen. Solo `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY` son necesarias para que la app se conecte a tu propia BD de parcela; el resto (`DEV_GROQ_API_KEY`, `DEV_COPERNICUS_CLIENT_ID/SECRET`) son opcionales para desarrollo local sin el flujo BYOK activo.
 >
 > - **Parcelas / Teledetección / Resumen** → Tu propia base de datos Supabase (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`). Sin estas llaves, la app funciona en modo *standby* sin persistencia. Para índices espectrales, **Copernicus** (`DEV_COPERNICUS_CLIENT_ID/SECRET`) es opcional para datos de prueba.
-> - **Asistente** → **Groq** (`DEV_GROQ_API_KEY`). Sin llave, `POST /api/chat` responde 400. El modelo se elige con `GROQ_MODEL` (por defecto `openai/gpt-oss-120b`). En producción, el usuario inyecta la clave por sesión (BYOK).
+> - **Asistente** → **Groq**, **Google** u **OpenRouter** (§1.2.2). En desarrollo, `DEV_GROQ_API_KEY` o `LLM_PROVIDER` + `LLM_API_KEY`; sin llave, `POST /api/chat` responde 400. En producción, el usuario inyecta la clave por sesión (BYOK).
 > - **Clima** → Open-Meteo no necesita llave; los datos se obtienen por coordenadas. Copernicus es opcional para índices adicionales.
 > - **Conteo** → **EN DESARROLLO** (standby): la pestaña muestra *"Módulo en preparación"*. Se habilita cuando el **repo del modelo** (proyecto separado) publique el artefacto. Para demostrar el flujo con datos de prueba (mock) — ver §3.5.
 
@@ -133,7 +133,22 @@ Supabase provee la base de datos PostgreSQL con PostGIS, la API REST/PostgREST y
   DEV_GROQ_API_KEY=gsk_placeholder_groq_key
   GROQ_MODEL=openai/gpt-oss-120b   # opcional; debe soportar tool calling
   ```
-- **Errores del asistente:** 401 (llave rechazada), 429 (límite de uso; respeta `Retry-After`), 502 (Groq no respondió, p. ej. un `GROQ_MODEL` retirado).
+- **Errores del asistente:** 401 (llave rechazada), 402 (sin saldo), 429 (límite de uso o modelo gratuito saturado; respeta `Retry-After`), 503 (modelo saturado), 504 (sin respuesta en 120 s: elige un modelo más rápido), 502 (el proveedor no respondió, p. ej. un modelo retirado). El mensaje nombra al proveedor.
+
+**Otro proveedor (Google u OpenRouter).** En la app, cada usuario elige proveedor y pega su llave. En desarrollo local puedes usar el entorno (tiene prioridad sobre `DEV_GROQ_API_KEY`):
+
+```bash
+LLM_PROVIDER=google        # groq | google | openrouter
+LLM_API_KEY=<tu-llave>
+LLM_MODEL=                 # vacío = gemini-3.5-flash-lite / nvidia/nemotron-3.5-lightning:free
+```
+
+| Proveedor | Llave | A tener en cuenta (nivel gratuito) |
+| :--- | :--- | :--- |
+| Google | https://aistudio.google.com/apikey | Usa el contenido para mejorar sus productos: no envíes datos sensibles. |
+| OpenRouter | https://openrouter.ai/keys | Modelos `:free`: 20 peticiones/min y 50/día (1000/día con 10 créditos comprados). |
+
+**Endpoint propio (solo el operador):** `LLM_BASE_URL=http://host:puerto/v1` (compatible con OpenAI, sin `/chat/completions`). Todas las peticiones van a él con la llave que envíe el usuario (en desarrollo, `LLM_API_KEY` o `DEV_GROQ_API_KEY`) y el modelo del usuario o `LLM_MODEL`.
 
 ---
 
@@ -266,6 +281,8 @@ Abre **http://localhost:4321/**.
 5. [ ] (Con `DATABASE_URL` + Copernicus configurados) **Creación de Parcelas**: dibujar un polígono, nombrarlo y *Guardar* → aparece en la lista; tras unos segundos, en **Teledetección** se ve la serie NDVI de 5 años.
 6. [ ] (Con Groq) **Asistente**: preguntar *"¿cómo evolucionó el NDVI de \<parcela\>?"* → responde citando la herramienta usada.
 
+> **Artefactos del chat:** pedir *"grafica el NDVI y la precipitación de \<parcela\>"* devuelve una gráfica; requiere la migración `0003` (se aplica sola al conectar la BD).
+>
 > **Pruebas en vivo del backend** (sin la UI): `http://127.0.0.1:8000/docs` (Swagger) lista `/api/fields`, `/api/vegetation/*`, `/api/weather`, `/api/chat`, `/api/data` y `/api/events` (telemetría: `POST /api/events`, `GET /api/events/recent?session_id=`). Recuerda aplicar migraciones (`uv run python -m backend.db.migrate`) antes de usar parcelas.
 >
 > **Telemetría (Fase 9):** cada acción de la UI emite un evento (sin secretos) que se loguea en stdout y se guarda en un buffer en memoria, consultable en `GET /api/events/recent`. Para depurar una sesión: `GET /api/events/recent?session_id=<id>`. La persistencia en la tabla `events` es **opcional** (`EVENTS_PERSIST=true`).
