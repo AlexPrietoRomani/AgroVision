@@ -25,14 +25,17 @@ Ejemplo de Integración:
 
 from __future__ import annotations
 
+import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import get_db
 
+_logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/data", tags=["explorador de datos"])
 
 # Tablas permitidas para consulta directa
@@ -157,6 +160,24 @@ async def get_table(
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+def _query_error(error: Exception) -> HTTPException:
+    """Traduce el fallo de una consulta: 400 si es del usuario, sin detalles internos."""
+    if isinstance(error, DBAPIError):
+        state = getattr(error.orig, "sqlstate", None) or ""
+        if state == "57014":
+            return HTTPException(400, "La consulta superó el límite de 10 s.")
+        if state == "25006":
+            return HTTPException(400, "Solo se permiten consultas de lectura.")
+        # Clases SQLSTATE atribuibles a la consulta: datos, cardinalidad, sintaxis, no soportado.
+        if state[:2] in {"0A", "21", "22", "42"}:
+            message = getattr(error.orig.__cause__, "message", "revisa la sintaxis")
+            return HTTPException(400, f"Error en la consulta: {message}")
+    elif isinstance(error, StatementError):
+        return HTTPException(400, "La consulta usa parámetros ':nombre' sin valor.")
+    _logger.error("Fallo al ejecutar una consulta del explorador: %s", type(error).__name__)
+    return HTTPException(500, "No se pudo ejecutar la consulta. Revisa la conexión a la BD.")
+
+
 @router.post("/query")
 async def run_query(
     body: dict,
@@ -199,4 +220,4 @@ async def run_query(
                     row[k] = dict(v.__geo_interface__)
         return {"rows": rows, "count": len(rows)}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        raise _query_error(e) from None
