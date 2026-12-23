@@ -62,7 +62,7 @@ def aggregate_weather_monthly(hourly_data: list[dict]) -> list[dict]:
         if not ts:
             continue
         month = ts[:7]
-        
+
         # Open-Meteo returns nulls sometimes, handle them
         if row.get("precipitation") is not None:
             buckets[month]["precip"].append(row["precipitation"])
@@ -98,13 +98,12 @@ async def fetch_and_persist_weather(
 ) -> list[dict]:
     """
     Consulta Open-Meteo, procesa los datos horarios y los persiste en la BD.
-    
+
     Returns:
         list[dict]: La lista de diccionarios insertada (datos horarios).
     """
     _logger.info(
-        "Consultando API Open-Meteo (archive) para parcela %s "
-        "(rango: %s a %s, lat=%s, lon=%s)",
+        "Consultando API Open-Meteo (archive) para parcela %s (rango: %s a %s, lat=%s, lon=%s)",
         field_id,
         start,
         end,
@@ -123,10 +122,10 @@ async def fetch_and_persist_weather(
         response = await client.get(_ARCHIVE_URL, params=params, timeout=60)
     response.raise_for_status()
     data = response.json()
-    
+
     hourly = data.get("hourly", {})
     times = hourly.get("time", [])
-    
+
     if not times:
         _logger.warning("No se recibieron datos horarios de Open-Meteo para %s", field_id)
         return []
@@ -150,23 +149,25 @@ async def fetch_and_persist_weather(
     for i, t in enumerate(times):
         ts_str = t + ":00Z" if len(t) == 16 else t
         ts_val = dt.datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-        
-        records.append({
-            "timestamp": ts_val,
-            "temperature_2m": t2m[i] if i < len(t2m) else None,
-            "relative_humidity_2m": rh2m[i] if i < len(rh2m) else None,
-            "dewpoint_2m": dp2m[i] if i < len(dp2m) else None,
-            "cloud_cover": cc[i] if i < len(cc) else None,
-            "pressure_msl": pm[i] if i < len(pm) else None,
-            "wind_speed_10m": ws10[i] if i < len(ws10) else None,
-            "wind_direction_10m": wd10[i] if i < len(wd10) else None,
-            "precipitation": prec[i] if i < len(prec) else None,
-            "shortwave_radiation": sr[i] if i < len(sr) else None,
-            "et0_fao_evapotranspiration": et0[i] if i < len(et0) else None,
-            "vapour_pressure_deficit": vpd[i] if i < len(vpd) else None,
-            "soil_temperature_0_to_7cm": st[i] if i < len(st) else None,
-            "soil_moisture_0_to_7cm": sm[i] if i < len(sm) else None,
-        })
+
+        records.append(
+            {
+                "timestamp": ts_val,
+                "temperature_2m": t2m[i] if i < len(t2m) else None,
+                "relative_humidity_2m": rh2m[i] if i < len(rh2m) else None,
+                "dewpoint_2m": dp2m[i] if i < len(dp2m) else None,
+                "cloud_cover": cc[i] if i < len(cc) else None,
+                "pressure_msl": pm[i] if i < len(pm) else None,
+                "wind_speed_10m": ws10[i] if i < len(ws10) else None,
+                "wind_direction_10m": wd10[i] if i < len(wd10) else None,
+                "precipitation": prec[i] if i < len(prec) else None,
+                "shortwave_radiation": sr[i] if i < len(sr) else None,
+                "et0_fao_evapotranspiration": et0[i] if i < len(et0) else None,
+                "vapour_pressure_deficit": vpd[i] if i < len(vpd) else None,
+                "soil_temperature_0_to_7cm": st[i] if i < len(st) else None,
+                "soil_moisture_0_to_7cm": sm[i] if i < len(sm) else None,
+            }
+        )
 
     _logger.info(
         "Persistiendo %d registros horarios de clima en la base de datos para %s",
@@ -175,7 +176,7 @@ async def fetch_and_persist_weather(
     )
     batch_size = 5000
     for i in range(0, len(records), batch_size):
-        batch = records[i:i + batch_size]
+        batch = records[i : i + batch_size]
         await repositories.upsert_weather_data(session, field_id, batch)
 
     return records
@@ -206,11 +207,11 @@ async def weather_series(
         end,
         raw,
     )
-    
+
     # Chequear si ya tenemos datos en ese rango (aprox) en la base de datos
     db_records = await repositories.get_weather_series(session, field_id, start, end)
     _logger.info("Leídos %d registros horarios de la BD para parcela %s", len(db_records), field_id)
-    
+
     # Calcular las horas esperadas aproximadas entre start y end
     start_dt = repositories._parse_timestamp(start)
     end_dt = repositories._parse_timestamp(end)
@@ -222,8 +223,19 @@ async def weather_series(
     else:
         expected_hours = 720
 
-    # Forzar descarga desde Open-Meteo si tenemos menos del 90% de los datos esperados en BD
-    if len(db_records) < expected_hours * 0.9:
+    # Un 90 % de cobertura puede esconder un primer o último mes a medias: se exigen también
+    # los extremos. Open-Meteo archive llega con unos días de retraso y devuelve nulos.
+    incomplete = len(db_records) < expected_hours * 0.9
+    if not incomplete and start_dt and end_dt:
+        day = dt.timedelta(days=1)
+        settled = min(end_dt, dt.datetime.now(dt.UTC) - 7 * day)
+        first = repositories._parse_timestamp(db_records[0]["timestamp"])
+        with_data = [r for r in db_records if r.get("temperature_2m") is not None]
+        last = repositories._parse_timestamp(with_data[-1]["timestamp"]) if with_data else None
+        incomplete = first > start_dt + day or last is None or last < settled - day
+
+    # Forzar descarga desde Open-Meteo si faltan datos en BD
+    if incomplete:
         _logger.info(
             "Registros en base de datos insuficientes (%d < %d hs esperadas). "
             "Activando descarga de Open-Meteo.",
@@ -237,4 +249,3 @@ async def weather_series(
     if raw:
         return db_records
     return aggregate_weather_monthly(db_records)
-

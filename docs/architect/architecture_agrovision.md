@@ -256,7 +256,8 @@ Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Lo
 ```
 
 - **Alineación:** los índices tienen un punto por pasada y el clima es mensual (fechado el día 1). `x` es la unión ordenada de fechas y cada serie vale `null` donde no tiene dato; no se interpola. La UI debe unir los huecos (`spanGaps`).
-- **Rango:** 12 meses por defecto en las visualizaciones; el fin nunca pasa de hoy.
+- **Rango:** 12 meses por defecto; el fin nunca pasa de hoy. Con variables de clima (y en `get_weather_context`) se amplía a meses completos y el mes en curso se declara parcial en el título o resumen. La caché horaria se vuelve a descargar si le falta el principio o el final del rango.
+- **Estadísticos:** los resúmenes incluyen la media; el prompt prohíbe dar estadísticos que la herramienta no devolvió. Un `tool_use_failed` del proveedor se reintenta una vez.
 - **Topes:** 5 artefactos por respuesta, 400 puntos por serie, 6 series por gráfica, 100 filas por tabla. Los recortes conservan lo más reciente y se declaran en el título.
 - **Cuota:** al modelo le llega un resumen corto; los artefactos del historial no se le reenvían.
 - **Prudencia:** el prompt incluye la fecha de hoy y prohíbe proponer dosis, productos o diagnósticos sin datos; las causas se presentan como hipótesis. Es una instrucción al modelo, no un filtro.

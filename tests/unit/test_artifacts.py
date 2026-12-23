@@ -282,3 +282,78 @@ def test_prompt_con_fecha_y_reglas(chat: SimpleNamespace) -> None:
     prompt = chat.payloads[0]["messages"][0]["content"]
     assert dt.date.today().isoformat() in prompt
     assert "mostrar_" in prompt and "dosis" in prompt and "hipótesis" in prompt
+
+
+class _Today(dt.date):
+    @classmethod
+    def today(cls) -> dt.date:
+        return cls(2026, 12, 22)
+
+
+@pytest.fixture
+def clima(chat: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Fija hoy en 2026-12-22 y registra los rangos pedidos a la serie de clima."""
+    asked: list[tuple[str, str]] = []
+
+    async def weather_series(_s: object, _id: str, start: str, end: str) -> list[dict]:
+        asked.append((start, end))
+        return [{"date": "2025-12-01", "temp_mean_c": 20.0, "precip_mm": 4.0}]
+
+    monkeypatch.setattr(tools.weather, "weather_series", weather_series)
+    monkeypatch.setattr(tools.dt, "date", _Today)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("mostrar_grafica", {"field_name": "Lote A", "variables": ["precip_mm"]}),
+        ("comparar_parcelas", {"field_names": ["Lote A", "Lote B"], "variable": "precip_mm"}),
+        ("mostrar_tabla", {"field_names": ["Lote A"], "variables": ["precip_mm"]}),
+        ("get_weather_context", {"field_name": "Lote A"}),
+    ],
+)
+def test_clima_por_meses_completos_y_mes_en_curso_declarado(
+    chat: SimpleNamespace, clima: list, name: str, args: dict
+) -> None:
+    body = chat.run(_call(name, args))
+
+    assert set(clima) == {("2025-12-01", "2026-12-22")}
+    declared = body["artifacts"][0]["title"] if body["artifacts"] else chat.tool_text()
+    assert "2025-12-01 a 2026-12-22" in declared
+    assert "clima de 2026-12 parcial" in declared
+
+
+def test_clima_de_un_rango_pasado_no_se_declara_parcial(chat: SimpleNamespace, clima: list) -> None:
+    args = {"field_name": "Lote A", "variables": ["precip_mm"]}
+    body = chat.run(
+        _call("mostrar_grafica", {**args, "start_date": "2026-01-15", "end_date": "2026-03-10"})
+    )
+    assert clima == [("2026-01-01", "2026-03-31")]
+    assert "parcial" not in body["artifacts"][0]["title"]
+
+
+def test_titulo_nombra_las_variables_y_el_resumen_trae_la_media(chat: SimpleNamespace) -> None:
+    args = {"field_name": "Lote A", "variables": ["ndvi", "precip_mm"], **RANGE}
+    body = chat.run(_call("mostrar_grafica", args))
+
+    assert body["artifacts"][0]["title"].startswith("NDVI, Precipitación de Lote A, ")
+    assert "media 0.665" in chat.tool_text()
+    assert "media 5.250" in chat.tool_text()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        _call("mostrar_tabla", {"field_names": ["Lote A"], "variables": ["ndvi"], **RANGE}),
+        _call("get_vegetation_index_trend", {"field_name": "Lote A"}),
+    ],
+)
+def test_media_en_tabla_y_tendencia(chat: SimpleNamespace, call: dict) -> None:
+    chat.run(call)
+    assert "media 0.665" in chat.tool_text()
+
+
+def test_prompt_prohibe_estadisticos_propios(chat: SimpleNamespace) -> None:
+    chat.run()
+    assert "estadísticos" in chat.payloads[0]["messages"][0]["content"]

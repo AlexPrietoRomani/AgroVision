@@ -71,6 +71,8 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
         "Si piden ver, graficar, comparar o tabular, usa las herramientas mostrar_*, "
         "comparar_parcelas o resumen_parcela: el usuario ya ve el resultado, así que no "
         "repitas la tabla ni listes sus valores; coméntalo en pocas frases. "
+        "No des promedios, totales ni otros estadísticos que la herramienta no haya "
+        "devuelto: no los calcules ni los estimes. "
         "No inventes dosis, productos ni diagnósticos: sin datos que los respalden no los "
         "propongas. Distingue los datos de las causas posibles, que presentas solo como "
         "hipótesis a confirmar en campo."
@@ -82,6 +84,11 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
             "que te pidan explícitamente analizar otra."
         )
     return prompt
+
+
+def _tool_use_failed(response: httpx.Response) -> bool:
+    """El proveedor descartó la respuesta del modelo por argumentos fuera del esquema."""
+    return response.status_code == 400 and "tool_use_failed" in response.text
 
 
 async def _groq_chat(api_key: str, messages: list[dict], use_tools: bool) -> dict:
@@ -98,8 +105,21 @@ async def _groq_chat(api_key: str, messages: list[dict], use_tools: bool) -> dic
     # `from None`: la causa original puede contener la llave.
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.post(
-                _GROQ_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload, timeout=60
+            # El proveedor puede rechazar la llamada que generó el modelo: un solo reintento.
+            for _ in range(2):
+                response = await client.post(
+                    _GROQ_URL,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload,
+                    timeout=60,
+                )
+                if not _tool_use_failed(response):
+                    break
+        if _tool_use_failed(response):
+            raise HTTPException(
+                502,
+                "Groq no logró generar una llamada válida a las herramientas. "
+                "Reformula la pregunta.",
             )
         response.raise_for_status()
         return response.json()["choices"][0]["message"]
