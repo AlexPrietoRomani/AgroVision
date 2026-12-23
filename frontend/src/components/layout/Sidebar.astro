@@ -26,23 +26,23 @@
   </div>
 
   <nav class="flex-1 p-4 space-y-2 overflow-y-auto" id="main-nav" role="tablist" aria-label="Navegación principal">
-    <button data-tab="tab-resumen" role="tab" aria-selected="true" class="nav-btn nav-btn-active w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
+    <button data-tab="tab-resumen" role="tab" aria-selected="true" aria-label="Resumen" class="nav-btn nav-btn-active w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
       <i class="fa-solid fa-house w-5 text-center" aria-hidden="true"></i>
       <span class="sidebar-text">Resumen</span>
     </button>
-    <button data-tab="tab-satelite" role="tab" aria-selected="false" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
+    <button data-tab="tab-satelite" role="tab" aria-selected="false" aria-label="Teledetección" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
       <i class="fa-solid fa-satellite-dish w-5 text-center" aria-hidden="true"></i>
       <span class="sidebar-text">Teledetección</span>
     </button>
-    <button data-tab="tab-weather" role="tab" aria-selected="false" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
+    <button data-tab="tab-weather" role="tab" aria-selected="false" aria-label="Meteorología" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
       <i class="fa-solid fa-cloud w-5 text-center" aria-hidden="true"></i>
       <span class="sidebar-text">Meteorología</span>
     </button>
-    <button data-tab="tab-analysis" role="tab" aria-selected="false" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
+    <button data-tab="tab-analysis" role="tab" aria-selected="false" aria-label="Análisis Cruzado" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
       <i class="fa-solid fa-chart-line w-5 text-center" aria-hidden="true"></i>
       <span class="sidebar-text">Análisis Cruzado</span>
     </button>
-    <button data-tab="tab-vision" role="tab" aria-selected="false" class="nav-btn w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
+    <button data-tab="tab-vision" role="tab" aria-selected="false" aria-label="Conteo (Standby)" class="nav-btn w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-stone-300 hover:bg-stone-800 hover:text-white transition-all">
       <span class="flex items-center gap-3"><i class="fa-solid fa-helicopter w-5 text-center" aria-hidden="true"></i><span class="sidebar-text">Conteo</span></span>
       <span class="bg-amber-500/15 text-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/30 uppercase sidebar-text shrink-0">Standby</span>
     </button>
@@ -50,8 +50,8 @@
 
   <!-- Footer plegable -->
   <div class="border-t border-stone-800 bg-stone-950/50 relative">
-    <button id="btn-footer" class="w-full flex items-center justify-between px-4 py-2 text-[10px] text-stone-500 uppercase tracking-widest">
-      <span>Estado de sesión</span><i id="footer-chevron" class="fa-solid fa-chevron-up"></i>
+    <button id="btn-footer" type="button" aria-label="Estado de sesión" class="w-full flex items-center justify-between px-4 py-2 text-[10px] text-stone-300 uppercase tracking-widest">
+      <span>Estado de sesión</span><i id="footer-chevron" class="fa-solid fa-chevron-up" aria-hidden="true"></i>
     </button>
     <div id="footer-body" class="p-4 pt-0">
       <button id="btn-profile-menu" type="button" aria-label="Menú de perfil" class="w-full text-left flex items-center gap-3 cursor-pointer hover:bg-stone-800/50 p-1.5 rounded-lg transition-all">
