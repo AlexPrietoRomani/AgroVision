@@ -51,3 +51,5 @@
 > Streaming: fuera de alcance salvo que la espera medida lo justifique.
 
 > ⟳ Ajustado en SF11.2 — la prueba en navegador mostró Markdown en crudo, la caja de texto fuera de pantalla y dosis de fertilizante inventadas (T12.1.5, T12.1.6, T12.2.4).
+
+> ⟳ Prueba integrada del coordinador (Groq real, PostGIS desechable, navegador, 2026-12-22): 4 de 4 visualizaciones eligen la herramienta correcta y el asistente ya no inventa dosis. Devuelto a corrección: el historial se pierde al recargar (`sessionId` aleatorio por carga), líneas cortadas por la alineación con clima, eje de fechas no proporcional, primer mes de lluvia parcial sin avisar y promedio inventado por el modelo.
