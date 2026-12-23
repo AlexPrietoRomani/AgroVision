@@ -11,6 +11,8 @@ import {
   isIsoDateArray,
   parseIsoDateMs,
   formatDateTick,
+  computeBarThickness,
+  computeLinearDateBounds,
 } from "./artifacts.js";
 
 describe("normalizeArtifact", () => {
@@ -121,5 +123,20 @@ describe("ISO date helpers", () => {
     const ms3 = parseIsoDateMs("2026-02-02");
     assert.equal(ms2 - ms1, 86400000);
     assert.equal(ms3 - ms2, 31 * 86400000);
+  });
+
+  it("computes bar thickness clamped between 4 and 18 px", () => {
+    assert.equal(computeBarThickness(260, 13), 12);
+    assert.equal(computeBarThickness(200, 100), 4);
+    assert.equal(computeBarThickness(800, 3), 18);
+  });
+
+  it("computes shared linear date bounds with margin so markers never clip", () => {
+    const xMs = [parseIsoDateMs("2025-12-01"), parseIsoDateMs("2026-12-22")];
+    const bounds = computeLinearDateBounds(xMs, true);
+    assert.ok(bounds.min < xMs[0]);
+    assert.ok(bounds.max > xMs[1]);
+    assert.ok(xMs[0] - bounds.min >= 5 * 86400000);
+    assert.ok(bounds.max - xMs[1] >= 5 * 86400000);
   });
 });

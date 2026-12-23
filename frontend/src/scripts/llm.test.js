@@ -8,17 +8,35 @@ import {
 } from "./llm.js";
 
 describe("LLM providers catalog", () => {
-  it("defines groq, google, and openrouter with exact defaults and key URLs", () => {
+  it("defines groq, google, and openrouter with exact defaults, suggestions, and key URLs", () => {
     assert.equal(LLM_PROVIDERS.groq.defaultModel, "openai/gpt-oss-120b");
     assert.equal(LLM_PROVIDERS.groq.keyUrl, "https://console.groq.com/keys");
+    assert.deepEqual(
+      LLM_PROVIDERS.groq.suggestedModels.map((m) => m.value),
+      ["openai/gpt-oss-120b"],
+    );
 
-    assert.equal(LLM_PROVIDERS.google.defaultModel, "gemini-helium");
+    assert.equal(LLM_PROVIDERS.google.defaultModel, "gemini-3.5-flash-lite");
     assert.equal(LLM_PROVIDERS.google.keyUrl, "https://aistudio.google.com/apikey");
+    assert.deepEqual(
+      LLM_PROVIDERS.google.suggestedModels.map((m) => m.value),
+      ["gemini-3.5-flash-lite", "gemini-helium", "gemini-3.8-flash"],
+    );
+    const helium = LLM_PROVIDERS.google.suggestedModels.find((m) => m.value === "gemini-helium");
+    assert.ok(helium.label.toLowerCase().includes("lento"));
     assert.ok(LLM_PROVIDERS.google.privacyNotice.toLowerCase().includes("mejorar sus productos"));
     assert.ok(!/\d+/.test(LLM_PROVIDERS.google.privacyNotice));
 
-    assert.equal(LLM_PROVIDERS.openrouter.defaultModel, "google/gemma-4-31b-it:free");
+    assert.equal(LLM_PROVIDERS.openrouter.defaultModel, "nvidia/nemotron-3.5-lightning:free");
     assert.equal(LLM_PROVIDERS.openrouter.keyUrl, "https://openrouter.ai/keys");
+    assert.deepEqual(
+      LLM_PROVIDERS.openrouter.suggestedModels.map((m) => m.value),
+      [
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/free",
+      ],
+    );
     assert.ok(LLM_PROVIDERS.openrouter.privacyNotice.includes("50"));
     assert.ok(LLM_PROVIDERS.openrouter.privacyNotice.toLowerCase().includes("terceros"));
   });

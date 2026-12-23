@@ -8,6 +8,7 @@ export const LLM_PROVIDERS = {
     id: "groq",
     label: "Groq",
     defaultModel: "openai/gpt-oss-120b",
+    suggestedModels: [{ value: "openai/gpt-oss-120b", label: "openai/gpt-oss-120b" }],
     keyUrl: "https://console.groq.com/keys",
     keyPlaceholder: "gsk_...",
     privacyNotice:
@@ -16,7 +17,12 @@ export const LLM_PROVIDERS = {
   google: {
     id: "google",
     label: "Google Gemini",
-    defaultModel: "gemini-helium",
+    defaultModel: "gemini-3.5-flash-lite",
+    suggestedModels: [
+      { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite" },
+      { value: "gemini-helium", label: "gemini-helium (más lento)" },
+      { value: "gemini-3.8-flash", label: "gemini-3.8-flash" },
+    ],
     keyUrl: "https://aistudio.google.com/apikey",
     keyPlaceholder: "AIza...",
     privacyNotice:
@@ -25,7 +31,12 @@ export const LLM_PROVIDERS = {
   openrouter: {
     id: "openrouter",
     label: "OpenRouter",
-    defaultModel: "google/gemma-4-31b-it:free",
+    defaultModel: "nvidia/nemotron-3.5-lightning:free",
+    suggestedModels: [
+      { value: "nvidia/nemotron-3.5-lightning:free", label: "nvidia/nemotron-3.5-lightning:free" },
+      { value: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "nvidia/nemotron-3-ultra-550b-a55b:free" },
+      { value: "openrouter/free", label: "openrouter/free" },
+    ],
     keyUrl: "https://openrouter.ai/keys",
     keyPlaceholder: "sk-or-...",
     privacyNotice:
