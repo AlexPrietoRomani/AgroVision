@@ -4,19 +4,19 @@
 
 <!-- METEOROLOGÍA (HISTÓRICO CLIMA) -->
 <section id="tab-weather" class="tab-content space-y-6">
-  <div class="flex items-center justify-between">
-    <div class="flex items-center gap-3">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-2 min-w-0">
       <h3 class="text-lg font-bold text-stone-800 flex items-center gap-2">
-        <i class="fa-solid fa-cloud text-emerald-600"></i> Meteorología y Clima
+        <i class="fa-solid fa-cloud text-emerald-600" aria-hidden="true"></i> Meteorología y Clima
       </h3>
       <!-- Campaign Start Badge added dynamically inside the tab header -->
-      <div class="bg-stone-100 border border-stone-200 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-stone-600 flex items-center gap-1.5">
-        <i class="fa-solid fa-calendar text-emerald-600"></i>
-        Inicio de Campaña: <span id="campaign-start-badge" class="font-bold text-stone-850">Cargando...</span>
+      <div class="bg-stone-100 border border-stone-200 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-stone-700 flex items-center gap-1.5">
+        <i class="fa-solid fa-calendar text-emerald-600" aria-hidden="true"></i>
+        Inicio de Campaña: <span id="campaign-start-badge" class="font-bold text-stone-900">Cargando...</span>
       </div>
     </div>
-    <button class="btn-volver-mapa text-xs font-semibold px-3 py-1.5 bg-stone-200 hover:bg-stone-300 rounded-lg text-stone-700 transition-colors">
-      <i class="fa-solid fa-arrow-left mr-1"></i> Volver al Mapa
+    <button type="button" class="btn-volver-mapa text-xs font-semibold px-3 py-1.5 bg-stone-200 hover:bg-stone-300 rounded-lg text-stone-800 transition-colors shrink-0">
+      <i class="fa-solid fa-arrow-left mr-1" aria-hidden="true"></i> Volver al Mapa
     </button>
   </div>
 
@@ -46,7 +46,7 @@
       <!-- Filtro de fecha horaria (solo visible en modo horario) -->
       <div id="filter-date-container" class="flex items-center gap-2 text-xs">
         <label class="font-bold text-stone-500 uppercase text-[10px]" for="historical-date-picker">Día Histórico:</label>
-        <input type="date" id="historical-date-picker" value="2026-06-19" class="p-2 border border-stone-200 rounded-lg bg-stone-50 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/10 focus:border-emerald-600" />
+        <input type="date" id="historical-date-picker" class="p-2 border border-stone-200 rounded-lg bg-stone-50 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/10 focus:border-emerald-600" />
       </div>
 
       <!-- Badge Informativo para diario/semanal (oculto en horario) -->
@@ -63,12 +63,12 @@
 
     <!-- Contenedor del Gráfico de Clima -->
     <div class="space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-bold text-xs text-stone-750 uppercase tracking-wider flex items-center gap-1.5">
-          <i class="fa-solid fa-chart-line text-emerald-600"></i>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-bold text-xs text-stone-800 uppercase tracking-wider flex items-center gap-1.5">
+          <i class="fa-solid fa-chart-line text-emerald-600" aria-hidden="true"></i>
           Evolución Temporal de Variables Climáticas
         </h3>
-        <select id="weather-variable-select" class="text-xs p-2 border border-stone-200 rounded-lg bg-stone-50 font-bold focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10">
+        <select id="weather-variable-select" aria-label="Variable climática" class="w-full sm:w-auto max-w-full text-xs p-2 border border-stone-200 rounded-lg bg-stone-50 font-bold focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10">
           <option value="temperatures">Temperatura Máxima / Mínima / Rocío</option>
           <option value="humidity">Humedad Relativa Máx/Mín y Suelo</option>
           <option value="water">Precipitación Acumulada y DPV</option>
@@ -186,4 +186,7 @@
       </div>
     </div>
   </div>
+  <p class="text-[11px] text-stone-600 text-right">
+    Datos meteorológicos: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-emerald-800 hover:text-emerald-900">Open-Meteo</a> (CC BY 4.0).
+  </p>
 </section>

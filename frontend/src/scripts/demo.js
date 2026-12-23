@@ -1,7 +1,12 @@
 /**
  * Deterministic client-side Demo dataset and API responder.
- * In demo mode NO request ever leaves the browser (not even telemetry).
+ * Alert rules mirror backend/core/alerts.py; in demo mode NO request ever leaves the browser.
  */
+
+const _MAX_AGE_DAYS = 45;
+const _BASELINE_DAYS = 120;
+const _MIN_BASELINE = 3;
+const _FORECAST_DAYS = 7;
 
 function addDays(isoDate, delta) {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -12,6 +17,12 @@ function addDays(isoDate, delta) {
   return `${yy}-${mm}-${dd}`;
 }
 
+function diffDays(laterIso, earlierIso) {
+  const [y1, m1, d1] = laterIso.split("-").map(Number);
+  const [y2, m2, d2] = earlierIso.split("-").map(Number);
+  return Math.round((Date.UTC(y1, m1 - 1, d1) - Date.UTC(y2, m2 - 1, d2)) / 86400000);
+}
+
 function makeResponse(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -20,6 +31,119 @@ function makeResponse(body, status = 200) {
     text: async () => JSON.stringify(body),
     blob: async () => new Blob([], { type: "image/png" }),
   };
+}
+
+function evaluateDropDemo(series, dropPct, todayIso, label = "NDVI") {
+  const points = (series || [])
+    .filter((p) => p && typeof p.mean_value === "number" && Number.isFinite(p.mean_value))
+    .map((p) => ({ date: String(p.date).slice(0, 10), value: p.mean_value }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (!points.length) return [null, "Sin observaciones."];
+  const last = points[points.length - 1];
+  if (diffDays(todayIso, last.date) > _MAX_AGE_DAYS) {
+    return [null, `La última observación (${last.date}) tiene más de ${_MAX_AGE_DAYS} días.`];
+  }
+  const start = addDays(last.date, -_BASELINE_DAYS);
+  const previous = points.filter((p) => p.date >= start && p.date < last.date).map((p) => p.value);
+  if (previous.length < _MIN_BASELINE) {
+    return [
+      null,
+      `Se necesitan al menos ${_MIN_BASELINE} observaciones en los ${_BASELINE_DAYS} días anteriores a la última.`,
+    ];
+  }
+  const reference = previous.reduce((a, b) => a + b, 0) / previous.length;
+  if (reference <= 0) return [null, "La media de referencia es cero o negativa."];
+  const drop = Math.round(((reference - last.value) / reference) * 100 * 1e6) / 1e6;
+  if (drop < dropPct) return [null, null];
+  return [
+    {
+      severity: drop >= 2 * dropPct ? "alta" : "media",
+      date: last.date,
+      value: Number(last.value.toFixed(4)),
+      unit: "",
+      threshold: Number((reference * (1 - dropPct / 100)).toFixed(4)),
+      reference: Number(reference.toFixed(4)),
+      message: `${label} cayó ${drop.toFixed(1)} % respecto a la media de los ${_BASELINE_DAYS} días previos (${last.value.toFixed(3)} frente a ${reference.toFixed(3)}, ${last.date}). Puede ser estacional o por cosecha: no es un diagnóstico, confírmalo en campo.`,
+    },
+    null,
+  ];
+}
+
+function evaluateFrostDemo(dailyForecast, frostC) {
+  const days = (dailyForecast || []).filter((d) => typeof d.temp_min_c === "number" && Number.isFinite(d.temp_min_c));
+  const reason = days.length < _FORECAST_DAYS ? `Pronóstico incompleto: ${days.length} de ${_FORECAST_DAYS} días con dato.` : null;
+  const cold = days.filter((d) => d.temp_min_c <= frostC);
+  if (!cold.length) return [null, reason];
+  const worst = cold.reduce((a, b) => (b.temp_min_c < a.temp_min_c ? b : a));
+  return [
+    {
+      severity: worst.temp_min_c <= 0 ? "alta" : "media",
+      date: worst.date,
+      value: worst.temp_min_c,
+      unit: "°C",
+      threshold: frostC,
+      reference: null,
+      message: `Mínima prevista de ${worst.temp_min_c} °C el ${worst.date}; ${cold.length} de ${days.length} días con mínima de ${frostC} °C o menos.`,
+    },
+    reason,
+  ];
+}
+
+export function computeDemoAlerts(dataset, dropPct = 15, frostC = 2) {
+  const safeDrop = Math.max(5, Math.min(80, Number.isFinite(Number(dropPct)) ? Number(dropPct) : 15));
+  const safeFrost = Math.max(-10, Math.min(10, Number.isFinite(Number(frostC)) ? Number(frostC) : 2));
+  const alerts = [];
+  const notEvaluated = [];
+
+  for (const field of dataset.fields) {
+    const ndviSeries = dataset.indices[field.id]?.ndvi || [];
+    const [dropAlert, dropReason] = evaluateDropDemo(ndviSeries, safeDrop, dataset.baseDate, "NDVI");
+    if (dropAlert) {
+      alerts.push({
+        type: "caida_indice",
+        field_id: field.id,
+        field_name: field.name,
+        variable: "NDVI",
+        ...dropAlert,
+      });
+    } else if (dropReason) {
+      notEvaluated.push({
+        type: "caida_indice",
+        field_id: field.id,
+        field_name: field.name,
+        reason: dropReason,
+      });
+    }
+
+    const forecast = dataset.forecasts[field.id] || [];
+    const [frostAlert, frostReason] = evaluateFrostDemo(forecast, safeFrost);
+    if (frostAlert) {
+      alerts.push({
+        type: "helada",
+        field_id: field.id,
+        field_name: field.name,
+        variable: "Temperatura mínima",
+        ...frostAlert,
+      });
+    }
+    if (frostReason) {
+      notEvaluated.push({
+        type: "helada",
+        field_id: field.id,
+        field_name: field.name,
+        reason: frostReason,
+      });
+    }
+  }
+
+  alerts.sort((a, b) => {
+    const sev = (x) => (x === "alta" ? 0 : 1);
+    if (sev(a.severity) !== sev(b.severity)) return sev(a.severity) - sev(b.severity);
+    return a.date.localeCompare(b.date);
+  });
+
+  return { alerts, not_evaluated: notEvaluated };
 }
 
 /**
@@ -33,12 +157,14 @@ export function createDemoDataset(todayIso) {
       id: "demo-field-1",
       name: "DEMO · Finca Norte",
       area_ha: 12.5,
+      lat: -11.372,
+      lon: -77.375,
       crop_variety: "Arándanos",
       field_type: "Riego tecnificado",
       soil_type: "Franco arenoso",
       irrigation_system: "Goteo",
       pests_diseases: "Ninguna activa",
-      plantation_date: addDays(baseDate, -365),
+      plantation_date: addDays(baseDate, -180),
       num_plants: 42000,
       historical_yield: "14 t/ha",
       target_market: "Exportación",
@@ -53,12 +179,14 @@ export function createDemoDataset(todayIso) {
       id: "demo-field-2",
       name: "DEMO · Lote Sur",
       area_ha: 8.2,
+      lat: -11.379,
+      lon: -77.356,
       crop_variety: "Uva",
       field_type: "Espaldera",
       soil_type: "Franco",
       irrigation_system: "Goteo",
       pests_diseases: "Sin reporte",
-      plantation_date: addDays(baseDate, -540),
+      plantation_date: addDays(baseDate, -180),
       num_plants: 18500,
       historical_yield: "22 t/ha",
       target_market: "Exportación",
@@ -73,12 +201,14 @@ export function createDemoDataset(todayIso) {
       id: "demo-field-3",
       name: "DEMO · Parcela Este",
       area_ha: 6.4,
+      lat: -11.367,
+      lon: -77.341,
       crop_variety: "Paltos",
       field_type: "Ladera",
       soil_type: "Franco limoso",
       irrigation_system: "Microaspersión",
       pests_diseases: "Sin reporte",
-      plantation_date: addDays(baseDate, -90),
+      plantation_date: addDays(baseDate, -25),
       num_plants: 2100,
       historical_yield: "11 t/ha",
       target_market: "Local",
@@ -95,14 +225,16 @@ export function createDemoDataset(todayIso) {
   const indices = {};
   for (const [fIdx, field] of fields.entries()) {
     indices[field.id] = {};
+    // Parcela Este tiene solo 2 pasadas satelitales -> genuinamente no evaluable (_MIN_BASELINE = 3).
+    const steps = field.id === "demo-field-3" ? 1 : 12;
     for (const [name, base] of Object.entries(indexBases)) {
       const points = [];
-      for (let step = 12; step >= 0; step--) {
+      for (let step = steps; step >= 0; step--) {
         const dt = addDays(baseDate, -step * 14);
-        let value = Number((base + 0.05 * Math.sin((step + fIdx) / 2)).toFixed(3));
-        // Simula caída clara de NDVI en la parcela 1
+        let value = Number((base + 0.04 * Math.sin((step + fIdx) / 2)).toFixed(3));
+        // Caída real de ~31% en NDVI en Finca Norte para disparar alerta alta (umbral 15%).
         if (field.id === "demo-field-1" && name === "ndvi" && step === 0) {
-          value = 0.51;
+          value = 0.49;
         }
         points.push({ date: dt, mean_value: value });
       }
@@ -110,67 +242,52 @@ export function createDemoDataset(todayIso) {
     }
   }
 
-  const weather = {};
+  const weatherRaw = {};
+  const weatherSummary = {};
+  const forecasts = {};
   for (const [fIdx, field] of fields.entries()) {
-    const records = [];
-    for (let day = 35; day >= -2; day--) {
+    const rawList = [];
+    const sumList = [];
+    for (let day = 168; day >= 0; day--) {
       const dt = addDays(baseDate, -day);
-      const tempBase = 21.5 + 2.2 * Math.sin((day + fIdx) / 4);
-      const isFrost = field.id === "demo-field-2" && day === -1;
-      records.push({
-        timestamp: `${dt}T12:00:00Z`,
-        temp_c: Number((isFrost ? 0.8 : tempBase).toFixed(1)),
-        relative_humidity_percentage: Math.round(62 + 12 * Math.cos(day / 3)),
-        precip_mm: day % 5 === 0 ? Number((4 + (day % 7)).toFixed(1)) : 0,
-        solar_radiation_w_m2: Math.round(420 + 80 * Math.sin(day / 2)),
-        wind_speed_10m_km_h: Number((9 + (day % 4) * 1.4).toFixed(1)),
-        soil_moisture_0_to_7cm_m3_m3: 0.28,
-        et0_fao_evapotranspiration_mm: 3.4,
-      });
+      const meanT = Number((20.8 + 2.4 * Math.sin((day + fIdx) / 14)).toFixed(1));
+      const precip = day % 6 === 0 ? Number((3.2 + (day % 5)).toFixed(1)) : 0;
+      sumList.push({ date: dt, temp_mean_c: meanT, precip_mm: precip });
+
+      if (day <= 30) {
+        for (let h = 0; h < 24; h += 3) {
+          const hh = String(h).padStart(2, "0");
+          const tempH = Number((meanT + 3.5 * Math.sin(((h - 6) / 24) * Math.PI * 2)).toFixed(1));
+          const rh = Math.round(62 - 14 * Math.sin(((h - 6) / 24) * Math.PI * 2));
+          rawList.push({
+            timestamp: `${dt}T${hh}:00:00`,
+            temperature_2m: tempH,
+            relative_humidity_2m: rh,
+            soil_temperature_0_to_7cm: Number((meanT - 1.2).toFixed(1)),
+            soil_moisture_0_to_7cm: 0.28,
+            precipitation: h === 12 ? precip : 0,
+            shortwave_radiation: h >= 6 && h <= 18 ? Math.round(520 * Math.sin(((h - 6) / 12) * Math.PI)) : 0,
+            wind_speed_10m: Number((8.5 + (h % 5) * 1.1).toFixed(1)),
+            et0_fao_evapotranspiration: h >= 6 && h <= 18 ? 0.45 : 0.05,
+            vapour_pressure_deficit: Number(Math.max(0.2, 1.1 + 0.5 * Math.sin(((h - 6) / 24) * Math.PI * 2)).toFixed(2)),
+          });
+        }
+      }
     }
-    weather[field.id] = records;
+    weatherRaw[field.id] = rawList;
+    weatherSummary[field.id] = sumList;
+
+    // Pronóstico de 7 días para evaluar heladas
+    forecasts[field.id] = Array.from({ length: _FORECAST_DAYS }, (_, i) => {
+      const dt = addDays(baseDate, i + 1);
+      const isFrost = field.id === "demo-field-2" && i === 1;
+      return { date: dt, temp_min_c: isFrost ? 0.8 : 9.5 + i * 0.3 };
+    });
   }
 
-  const alerts = {
-    alerts: [
-      {
-        type: "caida_indice",
-        severity: "alta",
-        field_id: "demo-field-1",
-        field_name: "DEMO · Finca Norte",
-        date: baseDate,
-        variable: "NDVI",
-        value: 0.51,
-        unit: "",
-        threshold: 0.62,
-        reference: 0.73,
-        message: "Caída del 30% en NDVI respecto a la media previa (datos de demostración).",
-      },
-      {
-        type: "helada",
-        severity: "media",
-        field_id: "demo-field-2",
-        field_name: "DEMO · Lote Sur",
-        date: addDays(baseDate, 1),
-        variable: "Temperatura mínima",
-        value: 0.8,
-        unit: "°C",
-        threshold: 2,
-        reference: null,
-        message: "Mínima prevista de 0.8 °C por debajo del umbral de 2 °C (datos de demostración).",
-      },
-    ],
-    not_evaluated: [
-      {
-        type: "caida_indice",
-        field_id: "demo-field-3",
-        field_name: "DEMO · Parcela Este",
-        reason: "Aún sin suficientes pasadas satelitales para calcular la media previa.",
-      },
-    ],
-  };
-
-  return { fields, indices, weather, alerts, baseDate };
+  const dataset = { fields, indices, weatherRaw, weatherSummary, forecasts, baseDate };
+  dataset.alerts = computeDemoAlerts(dataset, 15, 2);
+  return dataset;
 }
 
 /**
@@ -185,23 +302,7 @@ export function createDemoResponder(todayIso) {
     const lower = String(message || "").toLowerCase();
     const targetField = ds.fields.find((f) => f.id === fieldId) || ds.fields[0];
 
-    if (lower.includes("gráfica") || lower.includes("grafica") || lower.includes("ndvi")) {
-      const series = ds.indices[targetField.id].ndvi;
-      return {
-        reply: `**Respuesta de ejemplo, sin IA.** Mostrando la evolución de NDVI de **${targetField.name}** con datos de demostración.`,
-        tool_logs: [{ tool: "mostrar_grafica" }],
-        artifacts: [
-          {
-            type: "chart",
-            title: `DEMO · NDVI de ${targetField.name}`,
-            kind: "line",
-            x: series.map((p) => p.date),
-            series: [{ label: "NDVI", unit: "", kind: "line", data: series.map((p) => p.mean_value) }],
-          },
-        ],
-      };
-    }
-
+    // Tabla / comparar ANTES que ndvi / gráfica.
     if (lower.includes("tabla") || lower.includes("compar")) {
       return {
         reply: "**Respuesta de ejemplo, sin IA.** Tabla comparativa construida con las 3 parcelas de demostración.",
@@ -215,6 +316,30 @@ export function createDemoResponder(todayIso) {
               const ndviSeries = ds.indices[f.id].ndvi;
               return [f.name, f.crop_variety, f.area_ha, ndviSeries[ndviSeries.length - 1].mean_value];
             }),
+          },
+        ],
+      };
+    }
+
+    if (lower.includes("alerta") || lower.includes("helada") || lower.includes("caida") || lower.includes("caída")) {
+      const computed = computeDemoAlerts(ds, 15, 2);
+      return {
+        reply:
+          `**Respuesta de ejemplo, sin IA.** Se detectaron ${computed.alerts.length} alerta(s) y ${computed.not_evaluated.length} evaluación(es) pendiente(s) en los datos de demostración.`,
+        tool_logs: [{ tool: "ver_alertas" }],
+        artifacts: [
+          {
+            type: "table",
+            title: "DEMO · Alertas activas",
+            columns: ["Severidad", "Parcela", "Variable", "Valor", "Umbral", "Fecha"],
+            rows: computed.alerts.map((a) => [
+              a.severity,
+              a.field_name,
+              a.variable,
+              `${a.value}${a.unit ? " " + a.unit : ""}`,
+              `${a.threshold}${a.unit ? " " + a.unit : ""}`,
+              a.date,
+            ]),
           },
         ],
       };
@@ -234,24 +359,18 @@ export function createDemoResponder(todayIso) {
       };
     }
 
-    if (lower.includes("alerta") || lower.includes("helada") || lower.includes("caida") || lower.includes("caída")) {
+    if (lower.includes("gráfica") || lower.includes("grafica") || lower.includes("ndvi")) {
+      const series = ds.indices[targetField.id].ndvi;
       return {
-        reply:
-          "**Respuesta de ejemplo, sin IA.** Se detectaron 2 alertas de demostración: una caída de NDVI en **DEMO · Finca Norte** y riesgo de helada en **DEMO · Lote Sur**.",
-        tool_logs: [{ tool: "ver_alertas" }],
+        reply: `**Respuesta de ejemplo, sin IA.** Mostrando la evolución de NDVI de **${targetField.name}** con datos de demostración.`,
+        tool_logs: [{ tool: "mostrar_grafica" }],
         artifacts: [
           {
-            type: "table",
-            title: "DEMO · Alertas activas",
-            columns: ["Severidad", "Parcela", "Variable", "Valor", "Umbral", "Fecha"],
-            rows: ds.alerts.alerts.map((a) => [
-              a.severity,
-              a.field_name,
-              a.variable,
-              `${a.value}${a.unit ? " " + a.unit : ""}`,
-              `${a.threshold}${a.unit ? " " + a.unit : ""}`,
-              a.date,
-            ]),
+            type: "chart",
+            title: `DEMO · NDVI de ${targetField.name}`,
+            kind: "line",
+            x: series.map((p) => p.date),
+            series: [{ label: "NDVI", unit: "", kind: "line", data: series.map((p) => p.mean_value) }],
           },
         ],
       };
@@ -278,7 +397,7 @@ export function createDemoResponder(todayIso) {
   return async function demoRespond(rawPath, opts = {}) {
     const method = (opts.method || "GET").toUpperCase();
     const path = String(rawPath || "").replace(/^\.?\/api/, "");
-    const cleanPath = path.split("?")[0];
+    const [cleanPath, queryString = ""] = path.split("?");
 
     if (cleanPath === "/status" && method === "GET") {
       return makeResponse({ ok: true, demo: true });
@@ -308,10 +427,17 @@ export function createDemoResponder(todayIso) {
     }
     if (cleanPath === "/weather" && method === "POST") {
       const body = opts.body ? JSON.parse(opts.body) : {};
-      return makeResponse({ data: ds.weather[body.field_id] || ds.weather["demo-field-1"] });
+      const fid = body.field_id || "demo-field-1";
+      if (body.raw) {
+        return makeResponse({ series: ds.weatherRaw[fid] || ds.weatherRaw["demo-field-1"] });
+      }
+      return makeResponse({ series: ds.weatherSummary[fid] || ds.weatherSummary["demo-field-1"] });
     }
     if (cleanPath === "/alerts" && method === "GET") {
-      return makeResponse(ds.alerts);
+      const params = new URLSearchParams(queryString);
+      const dropPct = params.has("drop_pct") ? Number(params.get("drop_pct")) : 15;
+      const frostC = params.has("frost_c") ? Number(params.get("frost_c")) : 2;
+      return makeResponse(computeDemoAlerts(ds, dropPct, frostC));
     }
     if (cleanPath.startsWith("/chat/history/") && method === "GET") {
       return makeResponse(chatHistory);

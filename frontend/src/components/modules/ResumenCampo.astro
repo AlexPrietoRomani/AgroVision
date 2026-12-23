@@ -15,12 +15,12 @@
       </button>
     </div>
 
-    <!-- Botón del Selector de Parcelas (Widget Flotante) -->
-    <div class="absolute top-4 left-4 z-[1000] flex flex-col items-start gap-2">
-      <button id="btn-farm-selector-toggle" class="bg-stone-900/95 backdrop-blur text-stone-200 hover:text-white px-4 py-2.5 rounded-xl shadow-lg border border-stone-800 text-xs font-bold flex items-center gap-2 transition-all">
-        <i class="fa-solid fa-leaf text-emerald-500"></i>
-        <span id="current-farm-name">Seleccionar Parcela</span>
-        <i class="fa-solid fa-chevron-down text-stone-500 text-[10px]"></i>
+    <!-- Botón del Selector de Parcelas (Widget Flotante, separado del control zoom + de Leaflet) -->
+    <div class="absolute top-3 left-14 z-[1000] flex flex-col items-start gap-2">
+      <button id="btn-farm-selector-toggle" type="button" class="bg-stone-900/95 backdrop-blur text-stone-100 hover:text-white px-3 py-2 rounded-xl shadow-lg border border-stone-800 text-xs font-bold flex items-center gap-2 transition-all max-w-[200px] sm:max-w-xs">
+        <i class="fa-solid fa-leaf text-emerald-400 shrink-0" aria-hidden="true"></i>
+        <span id="current-farm-name" class="truncate">Seleccionar Parcela</span>
+        <i class="fa-solid fa-chevron-down text-stone-400 text-[10px] shrink-0" aria-hidden="true"></i>
       </button>
 
       <!-- Panel Flotante desplegable -->
@@ -51,6 +51,17 @@
       </div>
     </div>
 
+    <!-- Indicador rápido de alertas visible en el primer vistazo -->
+    <button
+      id="alerts-quick-badge"
+      type="button"
+      aria-live="polite"
+      class="absolute bottom-4 left-4 z-[1000] px-3 py-1.5 rounded-full bg-stone-900/95 text-stone-100 border border-stone-700 shadow-lg text-xs font-bold flex items-center gap-1.5 hover:bg-stone-800"
+    >
+      <i class="fa-solid fa-bell text-amber-400" aria-hidden="true"></i>
+      <span id="alerts-quick-text">Alertas</span>
+    </button>
+
   </div>
 
   <!-- Panel de Alertas Agronómicas (SF14.3) -->
@@ -76,5 +87,8 @@
     <div id="alerts-content" class="space-y-2 text-xs text-stone-800" aria-live="polite">
       <p class="text-stone-600 text-[11px]">Cargando alertas…</p>
     </div>
+    <p class="text-[10px] text-stone-600">
+      Pronóstico de heladas: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-emerald-800 hover:text-emerald-900">Open-Meteo</a> (CC BY 4.0).
+    </p>
   </section>
 </section>
