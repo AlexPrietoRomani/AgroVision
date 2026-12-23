@@ -4,7 +4,7 @@ Fecha de modificación: 03/06/2026
 Autor: Equipo AgroVisión
 
 Descripción:
-Orquestador del agente conversacional (RAG con function calling) sobre Groq/Llama 3.
+Orquestador del agente conversacional (RAG con function calling) sobre Groq.
 Construye la conversación (sistema + memoria + turno), deja que el modelo decida qué
 herramienta tipada invocar, ejecuta las herramientas reales (NDVI/clima/densidad) y
 devuelve la respuesta final con la traza de herramientas usadas. Persiste los turnos
@@ -32,17 +32,22 @@ Ejemplo de Integración:
 
 from __future__ import annotations
 
+import datetime as dt
+import inspect
 import json
+from collections.abc import Callable
 
 import httpx
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.config import get_settings
 from backend.db import repositories as repo
 from backend.services.tools import TOOL_DISPATCH, TOOLS_SCHEMA
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-_MODEL = "llama-3.3-70b-versatile"
 _MAX_TOOL_ROUNDS = 4
+_MAX_HISTORY = 20
 
 
 def _system_prompt(field_names: list[str], current_field: str | None = None) -> str:
@@ -73,17 +78,73 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
 
 
 async def _groq_chat(api_key: str, messages: list[dict], use_tools: bool) -> dict:
-    """Llama al endpoint de chat de Groq (con herramientas si `use_tools`)."""
-    payload: dict = {"model": _MODEL, "messages": messages, "temperature": 0.2}
+    """Llama a Groq (con herramientas si `use_tools`) y devuelve el mensaje del asistente.
+
+    Raises:
+        HTTPException: 401 o 429 como los da Groq; 502 ante cualquier otro fallo.
+    """
+    model = get_settings().groq_model
+    payload: dict = {"model": model, "messages": messages, "temperature": 0.2}
     if use_tools:
         payload["tools"] = TOOLS_SCHEMA
         payload["tool_choice"] = "auto"
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            _GROQ_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload, timeout=60
-        )
-    response.raise_for_status()
-    return response.json()
+    # `from None`: la causa original puede contener la llave.
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                _GROQ_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload, timeout=60
+            )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if status == 401:
+            raise HTTPException(401, "Groq rechazó la llave. Revísala en Credenciales.") from None
+        if status == 429:
+            retry = error.response.headers.get("Retry-After")
+            raise HTTPException(
+                429,
+                "Se alcanzó el límite de uso de Groq. Espera un momento y reintenta.",
+                headers={"Retry-After": retry} if retry else None,
+            ) from None
+        raise HTTPException(502, f"Groq respondió con un error ({status}).") from None
+    except (httpx.HTTPError, ValueError, LookupError, TypeError):
+        raise HTTPException(502, "No se pudo obtener respuesta de Groq.") from None
+
+
+def _parse_args(tool: Callable, session: AsyncSession, raw: str) -> dict:
+    """Valida los argumentos que propone el modelo (todos son texto; las fechas, ISO).
+
+    Raises:
+        TypeError: Si no son un objeto de textos que encaje con la firma de la herramienta.
+        ValueError: Si el JSON o una fecha no son válidos.
+    """
+    args = json.loads(raw or "{}")
+    if not isinstance(args, dict):
+        raise TypeError("se esperaba un objeto JSON")
+    args = {key: value for key, value in args.items() if value is not None}
+    if not all(isinstance(value, str) for value in args.values()):
+        raise TypeError("todos los argumentos deben ser texto")
+    inspect.signature(tool).bind(session, **args)
+    for key in ("start_date", "end_date"):
+        if key in args:
+            dt.date.fromisoformat(args[key])
+    return args
+
+
+async def _run_tool(session: AsyncSession, name: str, raw: str) -> tuple[dict, str]:
+    """Ejecuta una herramienta; los fallos vuelven al modelo como texto, no como 500."""
+    tool = TOOL_DISPATCH.get(name)
+    if tool is None:
+        return {}, f"Herramienta desconocida: {name}."
+    try:
+        args = _parse_args(tool, session, raw)
+    except (TypeError, ValueError) as error:
+        return {}, f"Error: argumentos inválidos para {name}: {error}"
+    try:
+        return args, await tool(session, **args)
+    except httpx.HTTPError:
+        return args, f"Error: la fuente de datos de {name} no respondió."
 
 
 async def run_agent(
@@ -116,12 +177,11 @@ async def run_agent(
     )
     history = await repo.get_chat_history(session, session_id, field_id=field_id)
     messages: list[dict] = [{"role": "system", "content": _system_prompt(field_names, field_name)}]
-    messages += [{"role": row.role, "content": row.content} for row in history]
+    messages += [{"role": row.role, "content": row.content} for row in history[-_MAX_HISTORY:]]
 
     tool_logs: list[dict] = []
     for _ in range(_MAX_TOOL_ROUNDS):
-        data = await _groq_chat(api_key, messages, use_tools=True)
-        choice = data["choices"][0]["message"]
+        choice = await _groq_chat(api_key, messages, use_tools=True)
         tool_calls = choice.get("tool_calls")
         if not tool_calls:
             reply = choice.get("content") or ""
@@ -130,21 +190,19 @@ async def run_agent(
             )
             return {"reply": reply, "tool_logs": tool_logs, "session_id": session_id}
 
-        messages.append(choice)  # mensaje del asistente con las tool_calls
+        # Solo lo que la API acepta de vuelta (sin `reasoning` ni otros extras).
+        messages.append(
+            {"role": "assistant", "content": choice.get("content"), "tool_calls": tool_calls}
+        )
         for call in tool_calls:
             name = call["function"]["name"]
-            try:
-                args = json.loads(call["function"].get("arguments") or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            tool = TOOL_DISPATCH.get(name)
-            result = await tool(session, **args) if tool else f"Herramienta desconocida: {name}."
+            args, result = await _run_tool(session, name, call["function"].get("arguments"))
             tool_logs.append({"tool": name, "args": args})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
     # Si se agotaron las rondas de herramientas, pide una respuesta final sin tools.
-    data = await _groq_chat(api_key, messages, use_tools=False)
-    reply = data["choices"][0]["message"].get("content") or "(sin respuesta)"
+    final = await _groq_chat(api_key, messages, use_tools=False)
+    reply = final.get("content") or "(sin respuesta)"
     await repo.save_chat_message(
         session, session_id=session_id, role="assistant", content=reply, field_id=field_id
     )

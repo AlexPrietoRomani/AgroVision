@@ -59,6 +59,7 @@ ENV_EXPECTED: dict[str, str] = {
     "DATABASE_URL": "postgresql+asyncpg://postgres.<proyecto>:<pwd>@<host>:5432/postgres",
     # Groq
     "DEV_GROQ_API_KEY": "gsk_... (clave Groq)",
+    "GROQ_MODEL": "openai/gpt-oss-120b",
     # Copernicus
     "DEV_COPERNICUS_CLIENT_ID": "ID OAuth en dataspace.copernicus.eu",
     "DEV_COPERNICUS_CLIENT_SECRET": "Secret OAuth en dataspace.copernicus.eu",
@@ -66,6 +67,7 @@ ENV_EXPECTED: dict[str, str] = {
 
 
 # ── Helper: extract inline examples from .env.example comments ─────────────────
+
 
 def _extract_examples(content: str) -> dict[str, str]:
     """Parse comments in .env.example that follow the pattern:
@@ -129,6 +131,7 @@ def _has_real_secret(value: str) -> bool:
 
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
+
 
 class TestEnvExampleHasAllVariables:
     """Verifica que .env.example contenga todas las variables esperadas."""

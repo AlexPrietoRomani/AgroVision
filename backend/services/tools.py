@@ -102,7 +102,7 @@ async def get_weather_context(
         end = dt.date.today()
         start = end - relativedelta(months=12)
         start_date, end_date = start.isoformat(), end.isoformat()
-    series = await weather.weather_series(field.lat, field.lon, start_date, end_date)
+    series = await weather.weather_series(session, field.id, start_date, end_date)
     if not series:
         return f"Sin datos climáticos para '{field_name}' en el rango."
     total_precip = round(sum(p["precip_mm"] for p in series), 1)

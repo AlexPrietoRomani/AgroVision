@@ -17,7 +17,7 @@ Estructura Interna:
 
 Entradas / Dependencias:
     - Variables de entorno: APP_ENV, MODEL_PATH, MODEL_VERSION, MODEL_ARCHITECTURE,
-      ALLOWED_ORIGINS, COUNTING_ENABLED, MAX_UPLOAD_MB, CONFIDENCE_THRESHOLD.
+      ALLOWED_ORIGINS, COUNTING_ENABLED, MAX_UPLOAD_MB, CONFIDENCE_THRESHOLD, GROQ_MODEL.
 
 Salidas / Efectos:
     - No genera efectos secundarios; únicamente lee variables de entorno.
@@ -43,6 +43,7 @@ DEFAULT_MODEL_PATH: str = "./models/agrovision-plantcount-v2.0.0.onnx"
 DEFAULT_MODEL_VERSION: str = "2.0.0"
 DEFAULT_MODEL_ARCHITECTURE: str = "yolo26n"
 DEFAULT_MODEL_BACKEND: str = "mock"  # mock (datos falsos para probar) | onnx (modelo real)
+DEFAULT_GROQ_MODEL: str = "openai/gpt-oss-120b"
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -76,6 +77,7 @@ class Settings:
     rate_limit_per_min: int
     max_upload_mb: int
     confidence_threshold: float
+    groq_model: str
 
 
 @lru_cache
@@ -102,4 +104,5 @@ def get_settings() -> Settings:
         confidence_threshold=float(
             os.getenv("CONFIDENCE_THRESHOLD", str(DEFAULT_CONFIDENCE_THRESHOLD))
         ),
+        groq_model=os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL,
     )
