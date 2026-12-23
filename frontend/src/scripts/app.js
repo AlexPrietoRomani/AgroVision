@@ -2,6 +2,8 @@
  * Script cliente de AgroVisión: navegación por pestañas, estado efímero,
  * mapa Leaflet, gráficos Chart.js, modales y llamadas al gateway.
  */
+import { esc } from "./escape.js";
+
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
 let parcels = [];
@@ -443,10 +445,10 @@ function renderFloatingParcels() {
           ? 'bg-stone-900 border-emerald-800/40' 
           : 'hover:bg-stone-900/50 border-transparent';
         return `
-          <div data-pid="${p.id}" class="floating-parcel-item flex items-center justify-between p-2 rounded-lg border ${bgClass} cursor-pointer transition-all">
+          <div data-pid="${esc(p.id)}" class="floating-parcel-item flex items-center justify-between p-2 rounded-lg border ${bgClass} cursor-pointer transition-all">
             <div class="flex items-center gap-2 select-item-click">
               ${circleIcon}
-              <span class="text-xs font-semibold text-stone-200">${p.name}</span>
+              <span class="text-xs font-semibold text-stone-200">${esc(p.name)}</span>
             </div>
             <i class="fa-solid fa-gear text-stone-500 hover:text-stone-300 cursor-pointer btn-gear-click" title="Ajustes de Parcela"></i>
           </div>
@@ -490,15 +492,15 @@ async function refreshParcels() {
   const sel = $("select-parcela");
   const previousActiveId = sel.value;
   sel.innerHTML = parcels.length
-    ? parcels.map((p) => `<option value="${p.id}">${p.name}</option>`).join("")
+    ? parcels.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")
     : '<option value="">(sin parcelas)</option>';
-  if (previousActiveId && sel.querySelector(`option[value="${previousActiveId}"]`)) {
+  if (previousActiveId && Array.from(sel.options).some((opt) => opt.value === previousActiveId)) {
     sel.value = previousActiveId;
   }
 
   if ($("parcelas-list")) {
     $("parcelas-list").innerHTML = parcels.length
-      ? parcels.map((p) => `<li data-pid="${p.id}" title="Ir a la parcela" class="flex items-center justify-between bg-stone-50 border border-stone-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-stone-100"><span class="font-semibold text-stone-700 text-[11px]"><i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i>${p.name}</span><i class="fa-solid fa-crosshairs text-stone-400"></i></li>`).join("")
+      ? parcels.map((p) => `<li data-pid="${esc(p.id)}" title="Ir a la parcela" class="flex items-center justify-between bg-stone-50 border border-stone-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-stone-100"><span class="font-semibold text-stone-700 text-[11px]"><i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i>${esc(p.name)}</span><i class="fa-solid fa-crosshairs text-stone-400"></i></li>`).join("")
       : '<li class="text-stone-500">Sin parcelas aún.</li>';
   }
 
@@ -507,7 +509,7 @@ async function refreshParcels() {
 }
 
 // Recarga canónica de parcelas (Fase 10: delega en refreshParcels).
-const loadParcels = refreshParcels;
+window.loadParcels = refreshParcels;
 
 function initMap() {
   if (map) { map.invalidateSize(); return; }
@@ -519,7 +521,7 @@ function initMap() {
   drawnItems = new L.FeatureGroup().addTo(map);
   parcelsLayer = L.geoJSON(null, {
     style: { color: "#15803d", weight: 2, fillColor: "#15803d", fillOpacity: 0.15 },
-    onEachFeature: (f, layer) => layer.bindPopup(f.properties.name),
+    onEachFeature: (f, layer) => layer.bindPopup(esc(f.properties.name)),
   }).addTo(map);
   renderParcelsOnMap();
   const drawControl = new L.Control.Draw({
@@ -1334,11 +1336,11 @@ function renderDynamicKPIs() {
 
     card.innerHTML = `
       <div>
-        <span class="text-[9px] font-bold text-stone-400 uppercase tracking-wide block">${kpi.label}</span>
-        <h4 class="text-sm font-extrabold text-stone-800 mt-1">${kpi.value}</h4>
+        <span class="text-[9px] font-bold text-stone-400 uppercase tracking-wide block">${esc(kpi.label)}</span>
+        <h4 class="text-sm font-extrabold text-stone-800 mt-1">${esc(kpi.value)}</h4>
       </div>
       <div class="w-8 h-8 rounded-lg ${iconBg} ${iconColor} flex items-center justify-center text-sm shrink-0">
-        <i class="fa-solid ${kpi.icon}"></i>
+        <i class="fa-solid ${esc(kpi.icon)}"></i>
       </div>
     `;
     container.appendChild(card);
@@ -2038,7 +2040,7 @@ function appendChat(who, text, tools) {
   const div = document.createElement("div");
   const mine = who === "user";
   div.className = "p-3 rounded border max-w-[85%] " + (mine ? "bg-white border-stone-200 ml-auto text-right" : "bg-stone-900 text-stone-100 border-stone-800 text-left");
-  div.innerHTML = `<p class="font-bold text-[9px] uppercase mb-1 ${mine ? "text-stone-500" : "text-emerald-400"}">${mine ? "🧑 Tú" : "🤖 Asistente"}${tools && tools.length ? " · " + tools.join(", ") : ""}</p><p class="leading-relaxed whitespace-pre-wrap">${text}</p>`;
+  div.innerHTML = `<p class="font-bold text-[9px] uppercase mb-1 ${mine ? "text-stone-500" : "text-emerald-400"}">${mine ? "🧑 Tú" : "🤖 Asistente"}${tools && tools.length ? " · " + tools.map(esc).join(", ") : ""}</p><p class="leading-relaxed whitespace-pre-wrap">${esc(text)}</p>`;
   $("chat-history").appendChild(div); $("chat-history").scrollTop = 1e9;
 }
 async function loadChatHistory() {
@@ -2063,7 +2065,7 @@ async function loadChatHistory() {
       historyEl.innerHTML = '<p class="text-stone-500">Error al cargar historial.</p>';
     }
   } catch (e) {
-    historyEl.innerHTML = `<p class="text-stone-500">Error de red al cargar historial: ${e}</p>`;
+    historyEl.innerHTML = `<p class="text-stone-500">Error de red al cargar historial: ${esc(e)}</p>`;
   }
 }
 async function sendChat() {
@@ -2117,7 +2119,7 @@ async function loadTelemetryEvents() {
     }
     renderTelemetryEvents(events, content);
   } catch (e) {
-    content.innerHTML = `<p class="text-xs text-red-500">Error al cargar eventos: ${e}</p>`;
+    content.innerHTML = `<p class="text-xs text-red-500">Error al cargar eventos: ${esc(e)}</p>`;
   }
 }
 function renderTelemetryEvents(events, container) {
@@ -2131,10 +2133,10 @@ function renderTelemetryEvents(events, container) {
     return `<div class="border ${bg} rounded-lg px-3 py-2 text-[10px]">
       <div class="flex items-center gap-2 mb-1">
         <i class="fa-solid ${icon}"></i>
-        <span class="font-bold text-stone-700">${ev.action}</span>
-        <span class="text-stone-400 ml-auto">${time}</span>
+        <span class="font-bold text-stone-700">${esc(ev.action)}</span>
+        <span class="text-stone-400 ml-auto">${esc(time)}</span>
       </div>
-      ${metaStr ? `<div class="text-stone-500 font-mono truncate">${metaStr}</div>` : ""}
+      ${metaStr ? `<div class="text-stone-500 font-mono truncate">${esc(metaStr)}</div>` : ""}
     </div>`;
   }).join("");
   container.innerHTML = html;
@@ -2187,7 +2189,7 @@ async function loadSchema() {
     const { svg } = await mermaid.render(id, mmd);
     el.innerHTML = svg;
   } catch (e) {
-    el.innerHTML = '<p class="text-xs text-red-500">Error al renderizar diagrama ER: ' + String(e?.message || e) + '</p>';
+    el.innerHTML = `<p class="text-xs text-red-500">Error al renderizar diagrama ER: ${esc(e?.message || e)}</p>`;
   }
 }
 async function loadTableData(table) {
@@ -2201,14 +2203,14 @@ async function loadTableData(table) {
     $("data-view-count").innerText = `${rows.length} registros`;
     if (!rows.length) { $("data-view-content").innerHTML = '<p class="text-xs text-stone-500">Sin registros.</p>'; return; }
     const cols = Object.keys(rows[0]);
-    const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${c}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     $("data-view-content").innerHTML = html;
-  } catch (e) { $("data-view-content").innerHTML = `<p class="text-xs text-red-500">Error: ${e}</p>`; }
+  } catch (e) { $("data-view-content").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e)}</p>`; }
 }
 function formatCell(v) {
   if (v === null || v === undefined) return '<span class="text-stone-400">NULL</span>';
-  if (typeof v === "object") return `<code class="text-[9px] bg-stone-100 px-1 rounded">${JSON.stringify(v).slice(0, 80)}</code>`;
-  return String(v).slice(0, 100);
+  if (typeof v === "object") return `<code class="text-[9px] bg-stone-100 px-1 rounded">${esc(JSON.stringify(v).slice(0, 80))}</code>`;
+  return esc(String(v).slice(0, 100));
 }
 $("btn-run-query").addEventListener("click", async () => {
   const sql = $("sql-query").value.trim();
@@ -2216,14 +2218,14 @@ $("btn-run-query").addEventListener("click", async () => {
   $("query-result").innerHTML = '<p class="text-xs text-stone-500">Ejecutando...</p>';
   try {
     const r = await api("/data/query", { method: "POST", body: JSON.stringify({ sql }) });
-    if (!r.ok) { const e = await r.json().catch(() => ({})); $("query-result").innerHTML = `<p class="text-xs text-red-500">Error: ${e.detail || r.status}</p>`; return; }
+    if (!r.ok) { const e = await r.json().catch(() => ({})); $("query-result").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e.detail || r.status)}</p>`; return; }
     const d = await r.json();
     const rows = d.rows || [];
     if (!rows.length) { $("query-result").innerHTML = '<p class="text-xs text-stone-500">Sin registros.</p>'; return; }
     const cols = Object.keys(rows[0]);
-    const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${c}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const html = `<table class="w-full text-[10px] border-collapse"><thead><tr>${cols.map((c) => `<th class="border border-stone-200 px-2 py-1 bg-stone-100 font-bold text-stone-700">${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td class="border border-stone-200 px-2 py-1">${formatCell(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     $("query-result").innerHTML = html;
-  } catch (e) { $("query-result").innerHTML = `<p class="text-xs text-red-500">Error: ${e}</p>`; }
+  } catch (e) { $("query-result").innerHTML = `<p class="text-xs text-red-500">Error: ${esc(e)}</p>`; }
 });
 $("btn-clear-query").addEventListener("click", () => { $("sql-query").value = ""; $("query-result").innerHTML = ""; });
 
@@ -2554,11 +2556,12 @@ async function checkMissingCredentials() {
             <i class="fa-solid fa-triangle-exclamation text-lg"></i>
             <span class="font-bold text-xs">Faltan credenciales críticas:</span>
           </div>
-          <p class="text-[10px] text-stone-900 leading-tight">Para la funcionalidad completa necesitas configurar: ${missing.join(", ")}.</p>
-          <button onclick="switchTab('tab-config')" class="mt-1 bg-stone-900 text-amber-400 font-bold text-[10px] px-3 py-1.5 rounded-lg border border-stone-800 hover:bg-stone-800 transition-all">
+          <p class="text-[10px] text-stone-900 leading-tight">Para la funcionalidad completa necesitas configurar: ${missing.map(esc).join(", ")}.</p>
+          <button data-action="open-config" class="mt-1 bg-stone-900 text-amber-400 font-bold text-[10px] px-3 py-1.5 rounded-lg border border-stone-800 hover:bg-stone-800 transition-all">
             Configurar Credenciales
           </button>
         </div>`;
+        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => switchTab("tab-config"));
         toast.classList.remove("hidden");
       } else {
         toast.classList.add("hidden");

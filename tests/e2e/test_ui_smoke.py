@@ -97,6 +97,30 @@ def test_credenciales_incluye_database_url_y_guias() -> None:
     assert "6543" in html
 
 
+def test_cdn_fijados_con_sri_y_etiqueta_asistente() -> None:
+    """Verifica CDN con versión exacta + SRI, etiqueta del asistente y bundle de escape.js."""
+    html = _static_html()
+    assert "Llama-3" not in html
+    assert "Asistente AgroVisión" in html
+    assert 'src="/_astro/' not in html
+    # Confirma que escape.js sobrevivió al build e inline_js.py
+    assert "&lt;" in html and "&quot;" in html and "&#39;" in html
+    for expected_url in (
+        "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css",
+        "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
+        "https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css",
+        "https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js",
+        "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+        "https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js",
+        "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js",
+    ):
+        pattern = (
+            rf'<(?:link|script)\b[^>]*?(?:href|src)="{re.escape(expected_url)}"'
+            r'[^>]*?integrity="sha384-[A-Za-z0-9+/=]+"[^>]*?crossorigin="anonymous"'
+        )
+        assert re.search(pattern, html), f"Falta SRI/crossorigin en {expected_url}"
+
+
 @pytest.mark.skip(reason=PLAYWRIGHT_SKIP_REASON)
 def test_pestana_conteo_muestra_standby() -> None:
     """
