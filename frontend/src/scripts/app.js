@@ -9,6 +9,7 @@ import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
 import { apiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
 import { createDemoResponder } from "./demo.js";
+import { loadThresholds, saveThresholds, clampThresholds, classifyAlertsState } from "./alerts.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -873,8 +874,130 @@ if ($("floating-parcelas-list")) {
 }
 
 // ===== Resumen KPIs y Gráfico NDVI =====
+let alertThresholds = loadThresholds(typeof localStorage !== "undefined" ? localStorage : null);
+
+function syncAlertThresholdInputs() {
+  if ($("alert-drop-pct")) $("alert-drop-pct").value = String(alertThresholds.drop_pct);
+  if ($("alert-frost-c")) $("alert-frost-c").value = String(alertThresholds.frost_c);
+}
+
+function renderAlertsPanel(payload) {
+  const container = $("alerts-content");
+  const countEl = $("alerts-count");
+  if (!container || !countEl) return;
+
+  const alerts = Array.isArray(payload?.alerts) ? payload.alerts : [];
+  const notEvaluated = Array.isArray(payload?.not_evaluated) ? payload.not_evaluated : [];
+  const error = payload?.error || null;
+  const state = classifyAlertsState({ alerts, not_evaluated: notEvaluated, error });
+
+  countEl.textContent = String(alerts.length);
+  countEl.className =
+    alerts.length > 0
+      ? "px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300 text-[11px] font-bold"
+      : "px-2 py-0.5 rounded-full bg-stone-200 text-stone-900 text-[11px] font-bold";
+
+  if (state === "error") {
+    container.innerHTML = `<div class="rounded-lg border border-red-300 bg-red-50 text-red-900 p-2.5 flex items-center justify-between gap-2 text-[11px]">
+      <span><i class="fa-solid fa-circle-xmark mr-1" aria-hidden="true"></i>Error al consultar alertas: ${esc(error)}</span>
+      <button type="button" id="btn-retry-alerts" class="px-2 py-1 rounded bg-red-900 text-white font-bold shrink-0">Reintentar</button>
+    </div>`;
+    $("btn-retry-alerts")?.addEventListener("click", () => loadAlerts());
+    return;
+  }
+
+  if (state === "clean") {
+    container.innerHTML = `<p class="text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-2 text-[11px] font-medium"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Sin alertas activas.</p>`;
+    return;
+  }
+
+  const parts = [];
+  if (alerts.length > 0) {
+    parts.push(
+      alerts
+        .map((a) => {
+          const isHigh = a.severity === "alta";
+          const badgeClass = isHigh
+            ? "bg-red-100 text-red-900 border-red-300"
+            : "bg-amber-100 text-amber-950 border-amber-300";
+          const icon = isHigh ? "fa-circle-exclamation" : "fa-triangle-exclamation";
+          const sevLabel = isHigh ? "Alta" : "Media";
+          const unit = a.unit ? ` ${esc(a.unit)}` : "";
+          const refText = a.reference != null ? ` · Ref: ${esc(a.reference)}${unit}` : "";
+          return `<article class="rounded-lg border border-stone-200 bg-stone-50 p-2.5 flex flex-col gap-1">
+            <div class="flex flex-wrap items-center gap-2 text-[11px]">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-bold ${badgeClass}"><i class="fa-solid ${icon}" aria-hidden="true"></i>${sevLabel}</span>
+              <button type="button" data-alert-field-id="${esc(a.field_id)}" class="font-bold text-emerald-800 hover:text-emerald-900 underline text-left">${esc(a.field_name)}</button>
+              <span class="text-stone-600 ml-auto">${esc(a.date)}</span>
+            </div>
+            <p class="text-[11px] text-stone-900"><strong>${esc(a.variable)}:</strong> ${esc(a.value)}${unit} (umbral: ${esc(a.threshold)}${unit}${refText})</p>
+            <p class="text-[11px] text-stone-700">${esc(a.message)}</p>
+          </article>`;
+        })
+        .join(""),
+    );
+  } else {
+    parts.push(
+      `<p class="text-stone-800 bg-stone-100 border border-stone-200 rounded-lg px-2.5 py-2 text-[11px]"><i class="fa-solid fa-clock mr-1" aria-hidden="true"></i>Sin alertas emitidas, pero hay evaluaciones pendientes.</p>`,
+    );
+  }
+
+  if (notEvaluated.length > 0) {
+    parts.push(
+      `<div class="rounded-lg border border-stone-300 bg-stone-50 p-2.5 space-y-1">
+        <p class="text-[11px] font-bold text-stone-800">No evaluadas (${notEvaluated.length})</p>
+        <ul class="list-disc list-inside space-y-0.5 text-[11px] text-stone-700">
+          ${notEvaluated.map((item) => `<li><strong>${esc(item.field_name)}</strong>: ${esc(item.reason)}</li>`).join("")}
+        </ul>
+      </div>`,
+    );
+  }
+
+  container.innerHTML = parts.join("");
+  container.querySelectorAll("[data-alert-field-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fid = btn.dataset.alertFieldId;
+      selectParcel(fid);
+      highlightParcelsOnMap([fid]);
+    });
+  });
+}
+
+async function loadAlerts() {
+  const container = $("alerts-content");
+  if (!container) return;
+  syncAlertThresholdInputs();
+  const q = new URLSearchParams({
+    drop_pct: String(alertThresholds.drop_pct),
+    frost_c: String(alertThresholds.frost_c),
+  });
+  try {
+    const r = await api(`/alerts?${q.toString()}`);
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      renderAlertsPanel({ error: err.detail || `HTTP ${r.status}` });
+      return;
+    }
+    const data = await r.json();
+    renderAlertsPanel(data);
+  } catch (e) {
+    renderAlertsPanel({ error: describeNetworkError(e) });
+  }
+}
+
+$("alerts-thresholds-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  alertThresholds = clampThresholds({
+    drop_pct: $("alert-drop-pct")?.value,
+    frost_c: $("alert-frost-c")?.value,
+  });
+  saveThresholds(typeof localStorage !== "undefined" ? localStorage : null, alertThresholds);
+  loadAlerts();
+});
+
 async function loadResumen() {
   renderFloatingParcels();
+  await loadAlerts();
 }
 
 // ===== Teledetección (GIS + Heatmap + Índices) =====
@@ -2109,6 +2232,7 @@ const SUGGESTED_CHAT_QUESTIONS = [
   "Muéstrame la gráfica de NDVI de los últimos 6 meses",
   "Haz una tabla comparando mis parcelas",
   "Muéstrame mis parcelas en el mapa",
+  "¿Hay alertas en mis parcelas?",
   "Dame un resumen agronómico de esta parcela",
 ];
 
