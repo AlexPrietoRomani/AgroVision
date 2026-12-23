@@ -75,9 +75,9 @@
   - [X] SF12.2 — Render de artefactos en la UI
   - [X] SF12.3 — Proveedor de LLM a elección (tras SF12.1)
 - [/] [**F13 — Despliegue Dual: Amplify (UI) y Hugging Face (API + UI)**](fases/F13-despliegue-amplify-y-huggingface.md)
-  - [ ] SF13.1 — URL de API configurable
-  - [ ] SF13.2 — Backend multi-origen
-- [ ] [**F14 — Diseño Móvil, Modo Demo y Alertas**](fases/F14-movil-demo-y-alertas.md)
+  - [X] SF13.1 — URL de API configurable
+  - [X] SF13.2 — Backend multi-origen
+- [/] [**F14 — Diseño Móvil, Modo Demo y Alertas**](fases/F14-movil-demo-y-alertas.md)
   - [ ] SF14.1 — Diseño móvil y accesibilidad
   - [ ] SF14.2 — Modo demo sin llaves
   - [ ] SF14.3 — Alertas agronómicas

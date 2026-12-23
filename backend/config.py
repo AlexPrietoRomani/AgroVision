@@ -30,6 +30,7 @@ Ejemplo de Integración:
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -108,6 +109,9 @@ class Settings:
     llm_base_url: str | None
 
 
+_logger = logging.getLogger("agrovision.config")
+
+
 @lru_cache
 def get_settings() -> Settings:
     """
@@ -117,9 +121,15 @@ def get_settings() -> Settings:
         Settings: Instancia cacheada con la configuración activa del backend.
     """
     origins_raw = os.getenv("ALLOWED_ORIGINS", "http://localhost:8001")
-    origins = tuple(origin.strip() for origin in origins_raw.split(",") if origin.strip())
+    # El navegador envía el origen sin barra final: "https://x.app/" nunca coincidiría.
+    origins = tuple(o for o in (raw.strip().rstrip("/") for raw in origins_raw.split(",")) if o)
+    app_env = os.getenv("APP_ENV", "development")
+    if app_env != "development" and "*" in origins:
+        # Se ignora en vez de abortar: un ajuste mal puesto no debe tumbar el servicio.
+        _logger.warning('ALLOWED_ORIGINS: "*" se ignora en producción; lista cada origen.')
+        origins = tuple(o for o in origins if o != "*")
     return Settings(
-        app_env=os.getenv("APP_ENV", "development"),
+        app_env=app_env,
         model_path=os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH),
         model_version=os.getenv("MODEL_VERSION", DEFAULT_MODEL_VERSION),
         model_architecture=os.getenv("MODEL_ARCHITECTURE", DEFAULT_MODEL_ARCHITECTURE),

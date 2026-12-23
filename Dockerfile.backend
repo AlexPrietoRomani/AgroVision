@@ -20,6 +20,7 @@ ENV HOME=/home/user \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    APP_ENV=production \
     COUNTING_ENABLED=false \
     EVENTS_PERSIST=false
 
