@@ -417,6 +417,53 @@ Ambos scripts leen `HF_TOKEN`/`HF_SPACE_ID` del entorno o del `.env` (sin imprim
 - **Render** (Docker, free tier): usa el mismo [`Dockerfile`](../Dockerfile) (raíz) + [`render.yaml`](../render.yaml). Conectas el repo de GitHub y cada push redespliega. Duerme a los 15 min (cold start ~30–60 s) y da 512 MB de RAM.
 - **Posit Connect** (de pago/enterprise): soporta FastAPI vía `rsconnect deploy fastapi --server <url> --api-key <key>`. El script `deploy_prod.ps1` (flujo rsconnect) **se eliminó en la Fase 10** por ser específico de shinyapps; si algún día hay un Connect disponible, se re-añade apuntándolo a ese servidor.
 
+### 5.7 UI en AWS Amplify contra el backend del Space
+
+Despliegue **dual**: el Space sigue sirviendo UI + API como siempre y, además, AWS Amplify sirve una copia de la UI que llama **directo** (CORS) a `https://alexp97-agrovision.hf.space`. No hay proxy de Amplify.
+
+> ⚠️ **No borres ni recrees el Space.** Crear un Space Docker nuevo exige un plan de pago ([Spaces Overview](https://huggingface.co/docs/hub/spaces-overview)).
+
+**Condiciones vigentes (consultadas el 2026-12-22; vuelve a revisarlas antes de crear la cuenta):**
+
+- **AWS, plan gratuito:** USD 100 de crédito al crear la cuenta y hasta USD 100 más completando actividades. El plan termina a los **6 meses o al agotar los créditos**, lo que ocurra primero; al terminar **la cuenta se cierra sola** y pierdes el acceso a recursos y datos. Mientras sigas en ese plan no hay cobros. Unirte a AWS Organizations (entre otras acciones) lo pasa a plan de pago. Fuente: [Choosing a plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html).
+- **Amplify:** AWS ofrece ahora un producto nuevo ("AWS Amplify", con `amplify.jsonc`) y recomienda usarlo en apps nuevas. Esta guía usa **Amplify Hosting** (el clásico, con `amplify.yml`), que sigue documentado en su [guía propia](https://docs.aws.amazon.com/amplify/hosting/userguide/welcome.html). La [página de precios](https://aws.amazon.com/amplify/pricing/) muestra hoy los planes del producto nuevo: **no pudimos confirmar allí las tarifas de Amplify Hosting**. El consumo se descuenta de los créditos.
+- **Hugging Face, Space gratuito (`cpu-basic`):** **se duerme tras 48 horas sin uso** y despierta con la siguiente visita ([Spaces GPUs](https://huggingface.co/docs/hub/spaces-gpus#sleep-time)). La primera petición desde Amplify puede fallar o tardar mientras arranca: espera y recarga.
+
+**Paso 1 — Publica el backend en el Space** (§5.4) con esta versión del código.
+
+**Paso 2 — Crea la app en Amplify** (rama `main` ya subida a GitHub, con `amplify.yml` en la raíz):
+
+1. Entra en la [consola de Amplify](https://console.aws.amazon.com/amplify/). Si te propone el producto nuevo, busca la opción de Amplify Hosting.
+2. Elige **Deploy an app** → **GitHub** → **Next** y autoriza la *GitHub App* de Amplify solo para este repositorio.
+3. Selecciona el repositorio y la rama `main`. Marca que la app está en un monorepo y escribe `frontend` como raíz (Amplify crea solo la variable `AMPLIFY_MONOREPO_APP_ROOT`; [monorepos](https://docs.aws.amazon.com/amplify/hosting/userguide/monorepo-configuration.html)).
+4. Añade la variable de entorno `PUBLIC_API_URL` = `https://alexp97-agrovision.hf.space` (**sin barra final ni `/api`**). También puedes hacerlo después en **Hosting → Environment variables → Manage variables** ([variables](https://docs.aws.amazon.com/amplify/hosting/userguide/setting-env-vars.html)).
+5. **Save and deploy**. Al terminar, copia la URL de la app (`https://main.xxxx.amplifyapp.com`).
+
+`PUBLIC_API_URL` se incrusta al compilar: si la cambias, vuelve a lanzar el build.
+
+**Paso 3 — Autoriza ese origen en el Space:** **Settings → Variables and secrets → New variable** ([cómo](https://huggingface.co/docs/hub/spaces-overview#managing-secrets)):
+
+- `ALLOWED_ORIGINS` = `https://main.xxxx.amplifyapp.com` (varios: separados por coma). Se toleran espacios y barra final. `*` **se ignora** en producción y deja un aviso en el log.
+
+Si el Space no se reinicia solo, reinícialo.
+
+> La imagen fija `APP_ENV=production`: el backend ya **no** usa llaves `DEV_*` ni las de Groq/Copernicus puestas en el servidor; cada usuario pone las suyas. Si creaste una variable `APP_ENV` en el Space, bórrala.
+
+**Paso 4 — Comprueba:**
+
+```bash
+# Debe responder 200 y devolver access-control-allow-origin con tu origen
+curl -i -X OPTIONS https://alexp97-agrovision.hf.space/api/chat \
+  -H "Origin: https://main.xxxx.amplifyapp.com" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: x-user-llm-key,content-type"
+# Repite con -H "Origin: https://otro.example.com": no debe devolver access-control-allow-origin
+```
+
+Si el origen no listado **sí** lo recibe, lo está añadiendo el proxy de Hugging Face, no la app: anótalo. Después abre la app de Amplify, carga las parcelas y haz una pregunta al asistente.
+
+**Vuelta atrás:** el Space funciona por sí solo, así que basta con usar su URL. Para retirar Amplify: borra `ALLOWED_ORIGINS` en el Space y, en Amplify, **App settings → General settings → Delete app**. Para volver a una versión anterior de la UI: `git revert` del cambio y `push` (Amplify recompila).
+
 ---
 
 ## 6. Troubleshooting (Solución de Problemas Frecuentes)

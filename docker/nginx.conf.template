@@ -20,7 +20,11 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
+        # Host y SNI del backend, no del frontend: HF, Render y similares enrutan por ellos.
+        proxy_set_header Host $proxy_host;
+        proxy_ssl_server_name on;
+        # El asistente puede tardar hasta 120 s; el valor por defecto de nginx es 60 s.
+        proxy_read_timeout 130s;
         proxy_cache_bypass $http_upgrade;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

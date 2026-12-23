@@ -666,14 +666,14 @@ La nueva arquitectura es **un servicio público de un solo origen** (gateway en 
 
 | Amenaza | Riesgo | Mitigación (estado) |
 | :--- | :--- | :--- |
-| **DDoS / flood de la API** | Saturar la única instancia o agotar cuotas de APIs externas (BYOK) | **Rate limiting** en `/api` por IP (ventana deslizante en memoria, `RATE_LIMIT_PER_MIN`, 429 + `Retry-After`) ✅. Borde del host (HF) aporta protección de red volumétrica. |
+| **DDoS / flood de la API** | Saturar la única instancia o agotar cuotas de APIs externas (BYOK) | **Rate limiting** en `/api` por IP (ventana deslizante en memoria, `RATE_LIMIT_PER_MIN`, 429 + `Retry-After`) ✅. Borde del host (HF) aporta protección de red volumétrica. ⚠️ Pendiente: la IP sale del **primer** valor de `X-Forwarded-For`, que el cliente puede falsear. |
 | **Abuso del ingest de telemetría** (`POST /api/events`) | Spam de eventos | Buffer **acotado** (`deque(maxlen=500)`) ✅; persistencia **off por defecto** (`EVENTS_PERSIST=false`) ✅; cubierto por rate limiting ✅. |
 | **Fuga de secretos** | Exponer llaves BYOK | Nunca se persisten; viajan en cabeceras `X-User-*` y se descartan ✅. La telemetría **redacta** claves sensibles ✅. No se loguean cabeceras ✅. `.env` fuera del bundle (`.gitignore`) ✅. |
 | **SSRF** (URLs de datos controladas por el usuario) | Forzar al server a conectar a hosts internos | El usuario solo apunta a **su propia** BD; conviene validar esquema/host de Supabase URL (📋 pendiente: allowlist de hosts). |
 | **Inyección de prompt** (agente RAG) | Manipular al LLM | El agente solo expone **8 herramientas tipadas que no modifican datos del usuario** (el clima se cachea en BD); no ejecuta acciones destructivas ✅. |
 | **Agotamiento de recursos** (polígonos enormes, heatmap) | OOM/CPU | `resx/resy` fijos y rango acotado en NDVI ✅; `MAX_UPLOAD_MB` en subidas ✅. |
 | **Clickjacking / MIME sniffing / XSS heredado** | Embeber la app, sniffing | Cabeceras `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` ✅. |
-| **CORS demasiado abierto** | Peticiones cross-site con credenciales | UI y API son **mismo origen** en HF (no requiere CORS). `ALLOWED_ORIGINS` se restringe por entorno ✅. |
+| **CORS demasiado abierto** | Peticiones cross-site con credenciales | En HF la UI y la API son **mismo origen**. La UI de Amplify (`PUBLIC_API_URL` = origen del Space) llama por CORS: solo los orígenes de `ALLOWED_ORIGINS`; `*` se ignora en producción. CORS envuelve al limitador, así que 429 y 500 llegan legibles al navegador y los preflight no consumen cupo ✅. Guía: `docs/ejecucion.md` §5.7. |
 | **Contenedor con privilegios** | Escalada si hay RCE | La imagen corre como **usuario no-root (1000)** ✅. |
 
 ### 8.2 Defensa en profundidad (capas)
