@@ -115,8 +115,15 @@ def test_un_dia_nulo_no_oculta_la_helada_de_los_demas() -> None:
     assert alert["severity"] == "alta" and reason
 
 
-def _field(field_id: str, name: str, lat: float = -8.11, lon: float = -79.03):
-    return SimpleNamespace(id=field_id, name=name, lat=lat, lon=lon)
+def _field(
+    field_id: str,
+    name: str,
+    lat: float = -8.11,
+    lon: float = -79.03,
+    selected: list[str] | None = None,
+):
+    selected = ["ndvi", "evi", "savi", "ndre", "ndwi"] if selected is None else selected
+    return SimpleNamespace(id=field_id, name=name, lat=lat, lon=lon, selected_indices=selected)
 
 
 @pytest.fixture
@@ -278,3 +285,39 @@ async def test_herramienta_sin_alertas_no_dice_todo_bien(world) -> None:
 async def test_herramienta_con_parcela_inexistente(world: SimpleNamespace) -> None:
     assert await tools.ver_alertas(None, "Fantasma") == "No encontré la parcela 'Fantasma'."
     assert not world.requests
+
+
+def test_solo_se_evaluan_los_indices_que_la_parcela_sigue(world: SimpleNamespace) -> None:
+    world.fields = [_field(FIELD_A, "Lote A", selected=["ndvi", "ndwi"])]
+    body = world.client.get("/api/alerts").json()
+    assert [a["variable"] for a in body["alerts"]] == ["ndvi", "temperature_2m_min"]
+    assert body["not_evaluated"] == []
+
+
+def test_sin_indices_admitidos_un_unico_no_evaluado(world: SimpleNamespace) -> None:
+    world.fields = [_field(FIELD_A, "Lote A", selected=["ndwi"])]
+    body = world.client.get("/api/alerts").json()
+    (missing,) = body["not_evaluated"]
+    assert missing["type"] == "caida_indice" and "NDWI" in missing["reason"]
+
+
+@pytest.mark.parametrize("selected", [None, []])
+def test_sin_seleccion_se_evalua_ndvi(world: SimpleNamespace, selected) -> None:
+    world.fields[0].selected_indices = selected
+    body = world.client.get("/api/alerts").json()
+    assert [a["variable"] for a in body["alerts"]] == ["ndvi", "temperature_2m_min"]
+    assert body["not_evaluated"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty", ["", "None", "null"])
+async def test_herramienta_sin_parcela_como_texto(world: SimpleNamespace, empty: str) -> None:
+    _, table = await tools.ver_alertas(None, empty)
+    assert table["title"] == "Alertas"
+
+
+@pytest.mark.asyncio
+async def test_parcela_que_se_llama_none_se_respeta(world: SimpleNamespace) -> None:
+    world.fields.append(_field(FIELD_B, "None"))
+    _, table = await tools.ver_alertas(None, "none")
+    assert {row[0] for row in table["rows"]} == {"None"}

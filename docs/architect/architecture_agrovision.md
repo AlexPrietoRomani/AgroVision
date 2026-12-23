@@ -245,11 +245,11 @@ POST /api/chat → history + message + field_id/field_name + TOOLS_SCHEMA → pr
 | `resumen_parcela` | `field_name` | `table` |
 | `ver_alertas` | [`field_name`] | `table` (solo si hay alertas) |
 
-Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Los argumentos se validan contra el esquema; uno inválido vuelve al modelo como texto, sin 500.
+Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Los argumentos se validan contra el esquema; uno inválido vuelve al modelo como texto, sin 500. Los opcionales admiten `null` en el esquema (los modelos lo envían) y `""`/`"none"`/`"null"` cuentan como ausentes.
 
 **Alertas agronómicas (`GET /api/alerts`, Fase 14).** Reglas puras en `core/alerts.py`, datos en `services/alerts.py`. Parámetros: `field_id` (opcional; inexistente → 404), `drop_pct` 5–80 (15) y `frost_c` −10 a 10 (2). Respuesta: `alerts[]` (alta primero, luego fecha) y `not_evaluated[]`; lo no evaluado nunca se muestra como "sin riesgo".
 
-- **Caída de índice** (NDVI, EVI, SAVI, NDRE; NDWI no, cruza el cero): última observación (≤45 días) frente a la media de los 120 días anteriores (≥3 observaciones, media > 0). Media si cae `drop_pct` %, alta si el doble. No es un diagnóstico: puede ser estacional o cosecha.
+- **Caída de índice** (los que sigue la parcela entre NDVI, EVI, SAVI y NDRE; NDWI no, cruza el cero; sin selección, NDVI): última observación (≤45 días) frente a la media de los 120 días anteriores (≥3 observaciones, media > 0). Media si cae `drop_pct` %, alta si el doble. No es un diagnóstico: puede ser estacional o cosecha.
 - **Helada:** `temperature_2m_min`, 7 días, `timezone=auto`, en el centroide ([Open-Meteo Forecast API](https://open-meteo.com/en/docs)). Media si mínima ≤ `frost_c`, alta si ≤ 0 °C. Máximo 5 peticiones simultáneas, 8 s de espera y caché de 1 h por coordenada a 2 decimales (por proceso).
 - **Condiciones de Open-Meteo** ([términos](https://open-meteo.com/en/terms), consultados el 2026-12-22): la API gratuita es solo para **uso no comercial**, con menos de 600 llamadas/min, 5 000/h y 10 000/día; datos CC BY 4.0 (exige atribución). Un uso comercial requiere plan de pago.
 
