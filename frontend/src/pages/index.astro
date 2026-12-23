@@ -36,4 +36,38 @@ import ReprocessModal from "../components/ui/ReprocessModal.astro";
 
   <TelemetryModal />
   <ReprocessModal />
+
+  <!-- Navegación inferior móvil (< 1024px) -->
+  <nav id="mobile-bottom-nav" aria-label="Navegación móvil" class="fixed bottom-0 left-0 right-0 z-[1050] bg-stone-900 text-stone-100 border-t border-stone-700">
+    <button type="button" data-mobile-target="map" aria-label="Ver mapa" class="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold hover:bg-stone-800">
+      <i class="fa-solid fa-map-location-dot text-sm" aria-hidden="true"></i>
+      <span>Mapa</span>
+    </button>
+    <button type="button" data-mobile-target="chat" aria-label="Ver chat" class="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold hover:bg-stone-800">
+      <i class="fa-solid fa-comments text-sm" aria-hidden="true"></i>
+      <span>Chat</span>
+    </button>
+    <button type="button" id="btn-mobile-modules" aria-label="Abrir módulos" aria-expanded="false" aria-controls="mobile-modules-drawer" class="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold hover:bg-stone-800">
+      <i class="fa-solid fa-grip text-sm" aria-hidden="true"></i>
+      <span>Módulos</span>
+    </button>
+    <button type="button" data-mobile-target="config" aria-label="Ver credenciales" class="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold hover:bg-stone-800">
+      <i class="fa-solid fa-key text-sm" aria-hidden="true"></i>
+      <span>Creds</span>
+    </button>
+  </nav>
+
+  <!-- Menú desplegable de módulos móvil -->
+  <div id="mobile-modules-drawer" class="hidden fixed inset-x-0 bottom-14 z-[1060] bg-stone-900 text-stone-100 border-t border-stone-700 p-3 shadow-2xl" role="menu" aria-label="Módulos">
+    <div class="grid grid-cols-2 gap-2">
+      <button type="button" data-mobile-tab="tab-satelite" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-satellite-dish text-emerald-400" aria-hidden="true"></i>Teledetección</button>
+      <button type="button" data-mobile-tab="tab-weather" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-cloud text-sky-400" aria-hidden="true"></i>Meteorología</button>
+      <button type="button" data-mobile-tab="tab-analysis" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-chart-line text-amber-400" aria-hidden="true"></i>Análisis</button>
+      <button type="button" data-mobile-tab="tab-vision" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-helicopter text-stone-300" aria-hidden="true"></i>Conteo</button>
+      <button type="button" data-mobile-tab="tab-data" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-database text-emerald-400" aria-hidden="true"></i>Datos</button>
+      <button type="button" data-mobile-target="parcel" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-sliders text-emerald-400" aria-hidden="true"></i>Ajustes Parcela</button>
+      <button type="button" data-mobile-tab="tab-settings" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-user-gear text-stone-300" aria-hidden="true"></i>Perfil</button>
+      <button type="button" id="btn-mobile-telemetry" class="min-h-[44px] px-3 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-left text-xs font-semibold flex items-center gap-2"><i class="fa-solid fa-chart-line text-stone-300" aria-hidden="true"></i>Telemetría</button>
+    </div>
+  </div>
 </Layout>

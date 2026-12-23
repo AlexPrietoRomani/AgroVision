@@ -257,14 +257,35 @@ function showSection2Chat() {
   loadChatHistory();
 }
 
+function setMobileView(view) {
+  document.body.dataset.mobileView = view;
+  const drawer = $("mobile-modules-drawer");
+  const modBtn = $("btn-mobile-modules");
+  if (drawer) drawer.classList.add("hidden");
+  if (modBtn) modBtn.setAttribute("aria-expanded", "false");
+  if (view === "map" && map) setTimeout(() => map.invalidateSize(), 60);
+  if (view === "chat") loadChatHistory();
+}
+
 function switchTab(id) {
   document.querySelectorAll(".tab-content").forEach((s) => s.classList.remove("active"));
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("nav-btn-active"));
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.remove("nav-btn-active");
+    b.setAttribute("aria-selected", "false");
+  });
   const sec = $(id); if (!sec) return;
   sec.classList.add("active");
 
   // Mantener seleccionada la opción correcta del menú lateral
-  document.querySelector(`.nav-btn[data-tab="${id}"]`)?.classList.add("nav-btn-active");
+  const activeBtn = document.querySelector(`.nav-btn[data-tab="${id}"]`);
+  if (activeBtn) {
+    activeBtn.classList.add("nav-btn-active");
+    activeBtn.setAttribute("aria-selected", "true");
+  }
+
+  if (window.innerWidth < 1024) {
+    setMobileView(id === "tab-resumen" ? "map" : "module");
+  }
 
   if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   track("nav", { tab: id });
@@ -2305,16 +2326,24 @@ $("btn-new-chat")?.addEventListener("click", () => {
 });
 
 // ===== Telemetría Modal =====
+let lastFocusedBeforeModal = null;
+
 function openTelemetryModal() {
+  lastFocusedBeforeModal = document.activeElement;
   $("telemetry-modal").classList.remove("hidden");
   $("telemetry-modal").classList.add("flex");
   $("telemetry-session-id").innerText = sessionId;
+  $("btn-close-telemetry")?.focus();
   loadTelemetryEvents();
   track("telemetry_open", {});
 }
 function closeTelemetryModal() {
   $("telemetry-modal").classList.add("hidden");
   $("telemetry-modal").classList.remove("flex");
+  if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+    lastFocusedBeforeModal.focus();
+    lastFocusedBeforeModal = null;
+  }
 }
 async function loadTelemetryEvents() {
   const content = $("telemetry-content");
@@ -2767,7 +2796,10 @@ function updateProfileUI() {
   }
 }
 
+let credsToastDismissed = false;
+
 async function checkMissingCredentials() {
+  if (credsToastDismissed) return;
   try {
     const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
     if (!r.ok) return;
@@ -2787,17 +2819,27 @@ async function checkMissingCredentials() {
 
       const toast = $("creds-toast-warning");
       if (missing.length > 0) {
-        toast.innerHTML = `<div class="bg-amber-500 text-stone-950 p-4 rounded-xl shadow-2xl border border-amber-400 flex flex-col gap-2">
-          <div class="flex items-center gap-2">
-            <i class="fa-solid fa-triangle-exclamation text-lg"></i>
-            <span class="font-bold text-xs">Faltan credenciales críticas:</span>
+        toast.innerHTML = `<div class="bg-amber-100 text-stone-950 p-3 rounded-xl shadow-xl border border-amber-400 flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i class="fa-solid fa-triangle-exclamation text-amber-700" aria-hidden="true"></i>
+              <span class="font-bold text-xs">Faltan credenciales:</span>
+            </div>
+            <button type="button" data-action="dismiss-creds-toast" aria-label="Cerrar aviso" class="text-stone-700 hover:text-stone-950 px-1.5 py-0.5 rounded text-xs font-bold">✕</button>
           </div>
-          <p class="text-[10px] text-stone-900 leading-tight">Para la funcionalidad completa necesitas configurar: ${missing.map(esc).join(", ")}.</p>
-          <button data-action="open-config" class="mt-1 bg-stone-900 text-amber-400 font-bold text-[10px] px-3 py-1.5 rounded-lg border border-stone-800 hover:bg-stone-800 transition-all">
+          <p class="text-[11px] text-stone-900 leading-snug">Para la funcionalidad completa configura: ${missing.map(esc).join(", ")}.</p>
+          <button type="button" data-action="open-config" class="mt-0.5 bg-stone-900 text-amber-300 font-bold text-[11px] px-3 py-1.5 rounded-lg hover:bg-stone-800 transition-all">
             Configurar Credenciales
           </button>
         </div>`;
-        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => switchTab("tab-config"));
+        toast.querySelector('[data-action="open-config"]')?.addEventListener("click", () => {
+          toast.classList.add("hidden");
+          switchTab("tab-config");
+        });
+        toast.querySelector('[data-action="dismiss-creds-toast"]')?.addEventListener("click", () => {
+          credsToastDismissed = true;
+          toast.classList.add("hidden");
+        });
         toast.classList.remove("hidden");
       } else {
         toast.classList.add("hidden");
@@ -2805,6 +2847,70 @@ async function checkMissingCredentials() {
     }
   } catch {}
 }
+
+// Navegación inferior móvil y cierre con Escape de modales/menús
+document.querySelectorAll("[data-mobile-target]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.mobileTarget;
+    if (target === "config") {
+      switchTab("tab-config");
+      setMobileView("module");
+    } else if (target === "map") {
+      switchTab("tab-resumen");
+      setMobileView("map");
+    } else {
+      setMobileView(target);
+    }
+  });
+});
+
+document.querySelectorAll("[data-mobile-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    switchTab(btn.dataset.mobileTab);
+    setMobileView("module");
+  });
+});
+
+$("btn-mobile-modules")?.addEventListener("click", () => {
+  const drawer = $("mobile-modules-drawer");
+  if (!drawer) return;
+  const willOpen = drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !willOpen);
+  $("btn-mobile-modules").setAttribute("aria-expanded", String(willOpen));
+});
+
+$("btn-mobile-telemetry")?.addEventListener("click", () => {
+  $("mobile-modules-drawer")?.classList.add("hidden");
+  $("btn-mobile-modules")?.setAttribute("aria-expanded", "false");
+  openTelemetryModal();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("telemetry-modal") && !$("telemetry-modal").classList.contains("hidden")) {
+    closeTelemetryModal();
+    return;
+  }
+  if ($("reprocess-modal") && !$("reprocess-modal").classList.contains("hidden")) {
+    $("reprocess-modal").classList.add("hidden");
+    return;
+  }
+  if ($("mobile-modules-drawer") && !$("mobile-modules-drawer").classList.contains("hidden")) {
+    $("mobile-modules-drawer").classList.add("hidden");
+    $("btn-mobile-modules")?.setAttribute("aria-expanded", "false");
+    $("btn-mobile-modules")?.focus();
+    return;
+  }
+  if ($("profile-dropdown") && !$("profile-dropdown").classList.contains("hidden")) {
+    $("profile-dropdown").classList.add("hidden");
+    $("btn-profile-menu")?.focus();
+    return;
+  }
+  if ($("farm-selector-dropdown") && !$("farm-selector-dropdown").classList.contains("hidden")) {
+    $("farm-selector-dropdown").classList.add("hidden");
+    $("btn-farm-selector-toggle")?.focus();
+  }
+});
 
 // ===== Sincronización del Selector de Parcela =====
 $("select-parcela").addEventListener("change", async () => {

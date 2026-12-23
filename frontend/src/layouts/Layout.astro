@@ -14,6 +14,11 @@ const { title = "AgroVisión — Plataforma Agronómica" } = Astro.props;
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23064e3b'/%3E%3Cpath d='M16 25V14m0 0c0-5 4-8 9-8 0 5-3 9-9 8zm0 2c0-4-3-7-8-7 0 4 3 8 8 7z' stroke='%2334d399' stroke-width='2.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
     <!-- Fuentes de Google Fonts para un diseño moderno y estilizado -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -152,18 +157,20 @@ const { title = "AgroVisión — Plataforma Agronómica" } = Astro.props;
     </style>
   </head>
 
-  <body class="h-screen overflow-hidden text-stone-900 flex">
+  <body class="h-[100dvh] overflow-hidden text-stone-900 flex" data-mobile-view="map">
     <!-- Notificación flotante -->
     <div
       id="notif"
-      class="fixed top-4 right-4 bg-stone-900 text-stone-100 px-5 py-3 rounded-xl shadow-2xl transition-all duration-300 translate-x-[150%] z-50 max-w-xs border border-stone-700"
+      role="status"
+      aria-live="polite"
+      class="fixed top-4 right-4 bg-stone-900 text-stone-100 px-5 py-3 rounded-xl shadow-2xl transition-all duration-300 translate-x-[150%] z-[1200] max-w-xs border border-stone-700"
     >
       <p class="font-bold text-sm" id="notif-title">Notificación</p>
       <p class="text-xs text-stone-300 mt-0.5" id="notif-body"></p>
     </div>
 
-    <!-- Contenedor para aviso de credenciales faltantes (Fase 15) -->
-    <div id="creds-toast-warning" class="fixed top-20 right-4 z-50 max-w-sm hidden"></div>
+    <!-- Contenedor para aviso de credenciales faltantes (no tapa controles del mapa) -->
+    <div id="creds-toast-warning" class="fixed bottom-20 lg:bottom-4 right-4 z-[1100] max-w-xs hidden" role="status" aria-live="polite"></div>
     <slot />
 
     <!-- Librerías CDN -->
