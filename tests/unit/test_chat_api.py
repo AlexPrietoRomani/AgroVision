@@ -68,7 +68,7 @@ def client() -> TestClient:
 def test_chat_responde(groq: SimpleNamespace, client: TestClient) -> None:
     r = client.post("/api/chat", json=BODY, headers=HEADERS)
     assert r.status_code == 200
-    assert r.json() == {"reply": "listo", "tool_logs": [], "session_id": "s1"}
+    assert r.json() == {"reply": "listo", "tool_logs": [], "session_id": "s1", "artifacts": []}
     assert groq.payloads[0]["model"] == "openai/gpt-oss-120b"
 
 

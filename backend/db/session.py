@@ -109,7 +109,7 @@ async def apply_migrations(dsn: str | None = None) -> list[str]:
 async def ensure_schema_initialized(dsn: str | None = None) -> list[str]:
     """Inicializa el esquema de la BD del usuario si aún no lo hizo.
 
-    Aplica las migraciones `0001_initial_schema.sql` y `0002_field_selected_indices.sql`
+    Aplica las migraciones de `supabase/migrations/` (0001 a 0003)
     automáticamente la primera vez que ve un DSN válido y lo marca en caché para no
     repetir DDL en cada request subsecuente.
 

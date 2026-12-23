@@ -58,6 +58,7 @@ def test_apply_migrations_is_idempotent() -> None:
     second_run = asyncio.run(apply_migrations())
 
     assert "0001_initial_schema.sql" in first_run
+    assert "0003_chat_message_artifacts.sql" in first_run
     assert second_run == first_run
 
 

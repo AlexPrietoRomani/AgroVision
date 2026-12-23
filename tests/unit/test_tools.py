@@ -21,16 +21,12 @@ from backend.services import tools
 from backend.services.tools import TOOLS_SCHEMA, _describe_trend, _in_range
 
 
-def test_tools_schema_define_tres_herramientas() -> None:
-    """El esquema declara las 3 herramientas con `field_name` requerido."""
+def test_esquema_y_despacho_coinciden() -> None:
+    """Cada herramienta declarada tiene implementación y exige elegir parcela(s)."""
     names = {t["function"]["name"] for t in TOOLS_SCHEMA}
-    assert names == {
-        "get_vegetation_index_trend",
-        "get_weather_context",
-        "get_field_planting_density",
-    }
+    assert names == set(tools.TOOL_DISPATCH) and len(names) == 8
     for tool in TOOLS_SCHEMA:
-        assert "field_name" in tool["function"]["parameters"]["required"]
+        assert {"field_name", "field_names"} & set(tool["function"]["parameters"]["required"])
 
 
 def test_describe_trend_descenso() -> None:
