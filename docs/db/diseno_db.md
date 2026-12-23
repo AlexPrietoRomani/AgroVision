@@ -114,6 +114,7 @@ erDiagram
         string session_id "NOT NULL"
         string role "CHECK (user|assistant)"
         string content "NOT NULL"
+        jsonb artifacts "NOT NULL DEFAULT '[]'"
         timestamp created_at "DEFAULT now()"
         uuid field_id FK "SET NULL ON DELETE"
     }
@@ -235,6 +236,7 @@ erDiagram
 | `session_id` | `TEXT` | `NOT NULL` | Hilo conversacional. |
 | `role` | `TEXT` | `NOT NULL`, `CHECK (role IN ('user','assistant'))` | Emisor del mensaje. |
 | `content` | `TEXT` | `NOT NULL` | Texto del turno. |
+| `artifacts` | `JSONB` | `NOT NULL DEFAULT '[]'` | Gráficas, tablas y mapas de la respuesta (máx. 5); se devuelven en el historial y no se reenvían al modelo. |
 | `created_at` | `TIMESTAMP` | `DEFAULT now()` | Orden temporal. |
 | `field_id` | `UUID` | `FK (fields.id)`, `ON DELETE SET NULL` | Parcela asociada para acotar contexto. |
 
@@ -296,7 +298,8 @@ erDiagram
 *   **Migraciones versionadas:**
     *   `0001_initial_schema.sql` — esquema inicial completo (PostGIS, tablas, índices y RLS).
     *   `0002_field_selected_indices.sql` — añade `fields.selected_indices TEXT[] NOT NULL DEFAULT ARRAY['ndvi']::TEXT[]` y el constraint `chk_fields_selected_indices`, de forma idempotente. El default mantiene compatibles las parcelas preexistentes.
-*   **Orden de bootstrap:** (1) `create extension postgis`; (2) tablas + índices; (3) políticas RLS; (4) bucket de Storage privado; (5) migraciones incrementales (`0002_...`). La extensión/cola PGMQ queda **diferida** a la fase de activación del conteo y no se crea en `0001_initial_schema.sql`.
+    *   `0003_chat_message_artifacts.sql` — añade `chat_messages.artifacts JSONB NOT NULL DEFAULT '[]'`, de forma idempotente. Los mensajes previos quedan con la lista vacía.
+*   **Orden de bootstrap:** (1) `create extension postgis`; (2) tablas + índices; (3) políticas RLS; (4) bucket de Storage privado; (5) migraciones incrementales (`0002_...`, `0003_...`). La extensión/cola PGMQ queda **diferida** a la fase de activación del conteo y no se crea en `0001_initial_schema.sql`.
 
 ---
 
