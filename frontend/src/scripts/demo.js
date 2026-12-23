@@ -255,7 +255,7 @@ export function createDemoDataset(todayIso) {
       sumList.push({ date: dt, temp_mean_c: meanT, precip_mm: precip });
 
       if (day <= 30) {
-        for (let h = 0; h < 24; h += 3) {
+        for (let h = 0; h < 24; h += 1) {
           const hh = String(h).padStart(2, "0");
           const tempH = Number((meanT + 3.5 * Math.sin(((h - 6) / 24) * Math.PI * 2)).toFixed(1));
           const rh = Math.round(62 - 14 * Math.sin(((h - 6) / 24) * Math.PI * 2));
@@ -268,7 +268,7 @@ export function createDemoDataset(todayIso) {
             precipitation: h === 12 ? precip : 0,
             shortwave_radiation: h >= 6 && h <= 18 ? Math.round(520 * Math.sin(((h - 6) / 12) * Math.PI)) : 0,
             wind_speed_10m: Number((8.5 + (h % 5) * 1.1).toFixed(1)),
-            et0_fao_evapotranspiration: h >= 6 && h <= 18 ? 0.45 : 0.05,
+            et0_fao_evapotranspiration: h >= 6 && h <= 18 ? 0.22 : 0.02,
             vapour_pressure_deficit: Number(Math.max(0.2, 1.1 + 0.5 * Math.sin(((h - 6) / 24) * Math.PI * 2)).toFixed(2)),
           });
         }
