@@ -52,20 +52,64 @@ export function fmtMetric(value, decimals = 1, unit = "") {
   return `${value.toFixed(decimals)}${unit}`;
 }
 
-export function findLatestValidRecord(records, field = "temp_c") {
+/**
+ * Formats an ISO timestamp as local YYYY-MM-DD using the browser's timezone.
+ * @param {string | null | undefined} ts
+ * @returns {string}
+ */
+export function toLocalDay(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts).split("T")[0];
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Returns local hour (0..23) for an ISO timestamp.
+ * @param {string | null | undefined} ts
+ * @returns {number | null}
+ */
+export function toLocalHour(ts) {
+  if (!ts) return null;
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? null : d.getHours();
+}
+
+/**
+ * Formats an ISO timestamp as local "YYYY-MM-DD HH:MM".
+ * @param {string | null | undefined} ts
+ * @returns {string}
+ */
+export function toLocalStamp(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts).replace("T", " ").slice(0, 16);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${toLocalDay(ts)} ${hh}:${mm}`;
+}
+
+export function findLatestValidRecord(records, field = "temp_c", { nowMs = Infinity } = {}) {
   if (!Array.isArray(records)) return null;
   for (let i = records.length - 1; i >= 0; i--) {
-    if (records[i] && isFiniteNum(records[i][field])) {
-      return records[i];
+    const rec = records[i];
+    if (!rec || !isFiniteNum(rec[field])) continue;
+    if (Number.isFinite(nowMs) && rec.date) {
+      const ms = Date.parse(rec.date);
+      if (Number.isFinite(ms) && ms > nowMs) continue;
     }
+    return rec;
   }
   return null;
 }
 
-export function findLatestValidDay(records, field = "temp_c") {
-  const latest = findLatestValidRecord(records, field);
+export function findLatestValidDay(records, field = "temp_c", opts = {}) {
+  const latest = findLatestValidRecord(records, field, opts);
   if (!latest || typeof latest.date !== "string") return "";
-  return latest.date.split("T")[0];
+  return toLocalDay(latest.date);
 }
 
 export function formatCoverageNote(validCount, totalCount) {
