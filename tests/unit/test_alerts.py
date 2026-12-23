@@ -321,3 +321,51 @@ async def test_parcela_que_se_llama_none_se_respeta(world: SimpleNamespace) -> N
     world.fields.append(_field(FIELD_B, "None"))
     _, table = await tools.ver_alertas(None, "none")
     assert {row[0] for row in table["rows"]} == {"None"}
+
+
+def _part(text: str, start: str) -> str:
+    (part,) = [p for p in text.split(" | ") if start in p]
+    return part
+
+
+@pytest.mark.asyncio
+async def test_herramienta_dice_que_la_helada_se_evaluo_sin_riesgo(world) -> None:
+    world.series = {}
+    world.forecast = httpx.Response(200, json=_days(9, 8, 6, 9, 9, 9, 9))
+    text = await tools.ver_alertas(None, "Lote A")
+    frost, drop = _part(text, "Helada"), _part(text, "Caída")
+    day = (TODAY + dt.timedelta(days=2)).isoformat()
+    for fragment in ("próximos 7 días", "mínima prevista 6 °C", day, "umbral 2 °C", "sin riesgo"):
+        assert fragment in frost
+    assert "NDVI" not in frost and "No evaluado" not in frost
+    assert "No evaluado" in drop and "Sin observaciones" in drop and "°C" not in drop
+
+
+@pytest.mark.asyncio
+async def test_herramienta_da_valor_y_referencia_de_la_caida_sin_alerta(world) -> None:
+    world.series = {(FIELD_A, "ndvi"): _series(0.78)}
+    world.fields[0].selected_indices = ["ndvi"]
+    world.forecast = httpx.ConnectError("sin red")
+    text = await tools.ver_alertas(None, "Lote A")
+    drop = _part(text, "Caída")
+    for fragment in ("NDVI 0.780", "referencia 0.800", "umbral 0.680", "sin alerta"):
+        assert fragment in drop
+    assert "No evaluado" in _part(text, "Helada")
+
+
+@pytest.mark.asyncio
+async def test_herramienta_respeta_el_tope_y_pone_primero_las_alertas(world) -> None:
+    world.series = {(FIELD_B, "ndvi"): _series(0.4)}
+    world.forecast = httpx.Response(200, json=_days(9, 9, 9, 9, 9, 9, 9))
+    world.fields = [_field(f"id-{i}", f"P{i}") for i in range(15)] + [_field(FIELD_B, "Zeta")]
+    text, _ = await tools.ver_alertas(None)
+    assert "Zeta — Caída" in text.split(" | ")[0]
+    assert len(text.split(" | ")) == tools._MAX_ALERT_LINES and "(y 12 más)" in text
+
+
+def test_la_api_anade_lo_evaluado_sin_cambiar_el_contrato(world: SimpleNamespace) -> None:
+    world.forecast = httpx.Response(200, json=_days(9, 9, 6, 9, 9, 9, 9))
+    body = world.client.get("/api/alerts").json()
+    assert set(body) == {"alerts", "not_evaluated", "evaluated"}
+    frost = next(e for e in body["evaluated"] if e["type"] == "helada")
+    assert (frost["value"], frost["threshold"], frost["days"]) == (6, 2, 7)

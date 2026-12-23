@@ -362,6 +362,44 @@ async def resumen_parcela(session: AsyncSession, field_name: str) -> str | tuple
     return f"Ficha mostrada al usuario: {title}. {text}", table
 
 
+def _alert_lines(fields: list, result: dict) -> list[str]:
+    """
+    Una línea por parcela y tipo, diciendo si se evaluó y con qué resultado.
+
+    Sin esto el modelo confunde "sin alerta" con "no evaluado", o el pronóstico con el pasado.
+    Primero las alertas y luego lo no evaluado: el tope solo recorta lo que está bien.
+    """
+    ranked: list[tuple[int, str]] = []
+    for field in fields:
+        for kind in ("helada", "caida_indice"):
+            measures, severity, missing = (
+                [x for x in result[key] if x["field_id"] == str(field.id) and x["type"] == kind]
+                for key in ("evaluated", "alerts", "not_evaluated")
+            )
+            level = {x["variable"]: f"ALERTA {x['severity']}" for x in severity}
+            parts = []
+            for m in measures:
+                if kind == "helada":
+                    parts.append(
+                        f"mínima prevista {m['value']:g} °C el {m['date']} ({m['days']} días con "
+                        f"dato, {m['days_below']} bajo el umbral), umbral {m['threshold']:g} °C: "
+                        f"{level.get(m['variable'], 'sin riesgo')}"
+                    )
+                else:
+                    parts.append(
+                        f"{m['variable'].upper()} {m['value']:.3f} el {m['date']}, referencia "
+                        f"{m['reference']:.3f}, umbral {m['threshold']:.3f}: "
+                        f"{level.get(m['variable'], 'sin alerta')}"
+                    )
+            parts += [f"No evaluado: {x['reason']}" for x in missing]
+            label = (
+                "Helada (pronóstico, próximos 7 días)" if kind == "helada" else "Caída de índices"
+            )
+            rank = 0 if severity else 1 if missing else 2
+            ranked.append((rank, f"{field.name} — {label}: {'; '.join(parts)}"))
+    return [line for _, line in sorted(ranked, key=lambda item: item[0])]
+
+
 async def ver_alertas(
     session: AsyncSession, field_name: str | None = None
 ) -> str | tuple[str, dict]:
@@ -378,17 +416,16 @@ async def ver_alertas(
         return "No hay parcelas registradas: no se evaluó ninguna alerta."
     result = await alerts.build_alerts(session, fields)
 
-    def lines(items: list[str]) -> str:
-        more = f" (y {len(items) - _MAX_ALERT_LINES} más)" if len(items) > _MAX_ALERT_LINES else ""
-        return " | ".join(items[:_MAX_ALERT_LINES]) + more
-
+    lines = _alert_lines(fields, result)
+    hidden = len(lines) - _MAX_ALERT_LINES
+    text = f"Alertas evaluadas el {dt.date.today()}: " + " | ".join(lines[:_MAX_ALERT_LINES])
+    if hidden > 0:
+        text += f" (y {hidden} más)"
+    if any(a["type"] == "caida_indice" for a in result["alerts"]):
+        text += " Las caídas pueden ser estacionales o por cosecha: no son un diagnóstico."
+    if result["not_evaluated"]:
+        text += " Lo no evaluado no significa que esté bien."
     found = result["alerts"]
-    text = "No hay alertas en lo que se pudo evaluar."
-    if found:
-        text = f"Alertas: {lines([a['field_name'] + ': ' + a['message'] for a in found])}"
-    if missing := result["not_evaluated"]:
-        detail = lines([f"{n['field_name']} ({n['type']}) {n['reason']}" for n in missing])
-        text += f" No evaluado (no significa que esté bien): {detail}"
     if not found:
         return text
     rows = [

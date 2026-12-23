@@ -24,20 +24,19 @@ _BASELINE_DAYS = 120
 _MIN_BASELINE = 3
 
 
-def evaluate_drop(
-    series: list[dict], drop_pct: float, today: dt.date, label: str = "NDVI"
+def measure_drop(
+    series: list[dict], drop_pct: float, today: dt.date
 ) -> tuple[dict | None, str | None]:
     """
     Compara la última observación de un índice con la media de los 120 días anteriores.
 
     Args:
         series (list[dict]): Puntos con 'date' y 'mean_value'.
-        drop_pct (float): Caída porcentual que dispara la alerta (el doble es severidad alta).
+        drop_pct (float): Caída porcentual que dispara la alerta.
         today (dt.date): Fecha de referencia para la antigüedad.
-        label (str): Nombre del índice en el mensaje.
 
     Returns:
-        tuple: (alerta sin parcela ni tipo, motivo de no evaluación).
+        tuple: (medida con date, value, reference, threshold y drop; motivo de no evaluación).
     """
     points = sorted(
         (dt.date.fromisoformat(str(p["date"])[:10]), float(p["mean_value"]))
@@ -59,17 +58,37 @@ def evaluate_drop(
     reference = sum(previous) / len(previous)
     if reference <= 0:
         return None, "La media de referencia es cero o negativa."
-    # Redondeo: sin él, una caída justo en el umbral se pierde por la coma flotante.
-    drop = round((reference - value) / reference * 100, 6)
-    if drop < drop_pct:
-        return None, None
     return {
-        "severity": "alta" if drop >= 2 * drop_pct else "media",
         "date": day.isoformat(),
         "value": round(value, 4),
-        "unit": "",
-        "threshold": round(reference * (1 - drop_pct / 100), 4),
         "reference": round(reference, 4),
+        "threshold": round(reference * (1 - drop_pct / 100), 4),
+        # Redondeo: sin él, una caída justo en el umbral se pierde por la coma flotante.
+        "drop": round((reference - value) / reference * 100, 6),
+    }, None
+
+
+def evaluate_drop(
+    series: list[dict], drop_pct: float, today: dt.date, label: str = "NDVI"
+) -> tuple[dict | None, str | None]:
+    """
+    Alerta si el índice cae `drop_pct` % o más (el doble es severidad alta).
+
+    Returns:
+        tuple: (alerta sin parcela ni tipo, motivo de no evaluación).
+    """
+    measure, reason = measure_drop(series, drop_pct, today)
+    if measure is None or measure["drop"] < drop_pct:
+        return None, reason
+    drop, value, reference = measure["drop"], measure["value"], measure["reference"]
+    day = measure["date"]
+    return {
+        "severity": "alta" if drop >= 2 * drop_pct else "media",
+        "date": day,
+        "value": value,
+        "unit": "",
+        "threshold": measure["threshold"],
+        "reference": reference,
         "message": (
             f"{label} cayó {drop:.1f} % respecto a la media de los {_BASELINE_DAYS} días "
             f"previos ({value:.3f} frente a {reference:.3f}, {day}). Puede ser estacional o "
@@ -78,18 +97,18 @@ def evaluate_drop(
     }, None
 
 
-def evaluate_frost(payload: object, frost_c: float) -> tuple[dict | None, str | None]:
+def measure_frost(payload: object, frost_c: float) -> tuple[dict | None, str | None]:
     """
-    Busca riesgo de helada en el pronóstico diario de Open-Meteo.
+    Resume el pronóstico diario de Open-Meteo: mínima más baja y días bajo el umbral.
 
-    Un día sin dato no oculta los demás: puede haber a la vez alerta y motivo.
+    Un día sin dato no oculta los demás: puede haber a la vez medida y motivo.
 
     Args:
         payload (object): Respuesta JSON de `/v1/forecast` (no se confía en su forma).
         frost_c (float): Mínima prevista (°C) a partir de la cual se alerta.
 
     Returns:
-        tuple: (alerta sin parcela ni tipo, motivo de no evaluación).
+        tuple: (medida con date, value, threshold, days y days_below; motivo).
     """
     try:
         daily = payload["daily"]
@@ -103,19 +122,38 @@ def evaluate_frost(payload: object, frost_c: float) -> tuple[dict | None, str | 
     reason = None
     if len(days) < FORECAST_DAYS:
         reason = f"Pronóstico incompleto: {len(days)} de {FORECAST_DAYS} días con dato."
-    cold = [(temp, day) for day, temp in days if temp <= frost_c]
-    if not cold:
+    if not days:
         return None, reason
-    minimum, day = min(cold)
+    minimum, day = min((temp, day) for day, temp in days)
+    return {
+        "date": day.isoformat(),
+        "value": minimum,
+        "threshold": frost_c,
+        "days": len(days),
+        "days_below": sum(temp <= frost_c for _, temp in days),
+    }, reason
+
+
+def evaluate_frost(payload: object, frost_c: float) -> tuple[dict | None, str | None]:
+    """
+    Alerta de helada con el día más frío del pronóstico, si baja del umbral.
+
+    Returns:
+        tuple: (alerta sin parcela ni tipo, motivo de no evaluación).
+    """
+    measure, reason = measure_frost(payload, frost_c)
+    if measure is None or not measure["days_below"]:
+        return None, reason
+    minimum, day = measure["value"], measure["date"]
     return {
         "severity": "alta" if minimum <= 0 else "media",
-        "date": day.isoformat(),
+        "date": day,
         "value": minimum,
         "unit": "°C",
         "threshold": frost_c,
         "reference": None,
         "message": (
-            f"Mínima prevista de {minimum:g} °C el {day}; {len(cold)} de {len(days)} días "
-            f"con mínima de {frost_c:g} °C o menos."
+            f"Mínima prevista de {minimum:g} °C el {day}; {measure['days_below']} de "
+            f"{measure['days']} días con mínima de {frost_c:g} °C o menos."
         ),
     }, reason
