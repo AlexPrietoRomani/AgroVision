@@ -8,6 +8,7 @@ import { createArtifactRenderer } from "./artifacts.js";
 import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
 import { apiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
+import { createDemoResponder } from "./demo.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -19,6 +20,16 @@ let chartResumen = null, chartSatelite = null, chartWeather = null, chartAnalysi
 let sessionId = loadOrCreateSessionId(typeof localStorage !== "undefined" ? localStorage : null);
 let backendOk = false;
 let appEnv = "development";
+let isDemoMode = false;
+let demoResponder = null;
+const DEFAULT_TITLE = document.title;
+
+async function apiFetch(path, opts = {}) {
+  if (isDemoMode && demoResponder) {
+    return demoResponder(path, opts);
+  }
+  return fetch(apiUrl(path), opts);
+}
 
 const VALID_INDICES = ["ndvi", "evi", "savi", "ndwi", "ndre"];
 const INDEX_LABELS = { ndvi: "NDVI", evi: "EVI", savi: "SAVI", ndwi: "NDWI", ndre: "NDRE" };
@@ -104,7 +115,7 @@ function updateStatus() {
     dot.className = "relative inline-flex rounded-full h-2 w-2 bg-red-500";
     return;
   }
-  fetch(apiUrl("/credentials/status"), { headers: authHeaders() })
+  apiFetch("/credentials/status", { headers: authHeaders() })
     .then((r) => r.ok ? r.json() : null)
     .then((s) => {
       if (!s) {
@@ -136,8 +147,9 @@ function updateStatus() {
 
 // ===== Telemetría (Fase 9) =====
 function track(action, meta = {}) {
+  if (isDemoMode) return;
   try {
-    fetch(apiUrl("/events"), {
+    apiFetch("/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, meta, session_id: sessionId, ts: new Date().toISOString() }),
@@ -151,7 +163,7 @@ window.addEventListener("unhandledrejection", (e) => track("js_error", { message
 
 async function api(path, opts = {}) {
   try {
-    const res = await fetch(apiUrl(path), {
+    const res = await apiFetch(path, {
       ...opts,
       headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...authHeaders(), ...(opts.headers || {}) },
     });
@@ -2155,6 +2167,7 @@ const artifactRenderer = createArtifactRenderer({
   getChartCtor: () => window.Chart,
   onShowMap: highlightParcelsOnMap,
   getParcelName: (id) => parcels.find((p) => p.id === id)?.name || id,
+  getExportPrefix: () => (isDemoMode ? "DEMO" : ""),
 });
 
 function renderSuggestedQuestions(container) {
@@ -2485,7 +2498,7 @@ async function connectUserDatabase() {
   if (!creds.dbUrl) return null;
   track("connect_db_attempt", {});
   try {
-    const r = await fetch(apiUrl("/credentials/connect-db"), {
+    const r = await apiFetch("/credentials/connect-db", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ database_url: creds.dbUrl })
@@ -2545,7 +2558,7 @@ $("btn-save-creds").addEventListener("click", async () => {
 });
 $("btn-check-env").addEventListener("click", async () => {
   try {
-    const r = await fetch(apiUrl("/credentials/status"));
+    const r = await apiFetch("/credentials/status");
     if (!r.ok) return notify("No disponible", "No se pudo consultar el .env del servidor.");
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2684,7 +2697,7 @@ async function connectUserProfile() {
   let sbUrl = creds.sbUrl || creds.dbUrl;
   if (!sbUrl) {
     try {
-      const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
+      const r = await apiFetch("/credentials/status", { headers: authHeaders() });
       if (r.ok) {
         const s = await r.json();
         if (s.supabase_url) sbUrl = s.supabase_url;
@@ -2700,7 +2713,7 @@ async function connectUserProfile() {
   try {
     fingerprint = await sha256(sbUrl);
     track("profile_connect_attempt", { hash: fingerprint });
-    const r = await fetch(apiUrl("/profiles/connect"), {
+    const r = await apiFetch("/profiles/connect", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ supabase_url_hash: fingerprint, display_name: $("settings-display-name").value || "Agrónomo" })
@@ -2746,7 +2759,7 @@ async function loadSharedProfile(id) {
   $("btn-telemetry").style.display = "none";
 
   try {
-    const r = await fetch(apiUrl(`/profiles/${id}`));
+    const r = await apiFetch(`/profiles/${id}`);
     if (r.ok) {
       currentProfile = await r.json();
       updateProfileUI();
@@ -2801,7 +2814,7 @@ let credsToastDismissed = false;
 async function checkMissingCredentials() {
   if (credsToastDismissed) return;
   try {
-    const r = await fetch(apiUrl("/credentials/status"), { headers: authHeaders() });
+    const r = await apiFetch("/credentials/status", { headers: authHeaders() });
     if (!r.ok) return;
     const s = await r.json();
     appEnv = s.env || "development";
@@ -2945,7 +2958,7 @@ $("select-parcela").addEventListener("change", async () => {
 let backendRetryInFlight = false;
 
 async function checkBackendStatusWithRetry() {
-  if (backendRetryInFlight) return;
+  if (isDemoMode || backendRetryInFlight) return;
   backendRetryInFlight = true;
   const statusEl = $("db-status-text");
   const retryBtn = $("btn-retry-backend");
@@ -2953,8 +2966,9 @@ async function checkBackendStatusWithRetry() {
 
   try {
     for (let attempt = 0; attempt <= BACKEND_RETRY_DELAYS_MS.length; attempt++) {
+      if (isDemoMode) return;
       try {
-        const r = await fetch(apiUrl("/status"));
+        const r = await apiFetch("/status");
         if (r.ok) {
           backendOk = true;
           statusEl.innerText = "Backend conectado";
@@ -2986,17 +3000,71 @@ $("btn-retry-backend")?.addEventListener("click", () => {
   checkBackendStatusWithRetry();
 });
 
+async function enterDemoMode() {
+  if (isDemoMode) return;
+  isDemoMode = true;
+  demoResponder = createDemoResponder();
+  backendOk = true;
+  document.body.classList.add("demo-mode");
+  document.title = `DEMO — ${DEFAULT_TITLE}`;
+  $("demo-banner")?.classList.remove("hidden");
+  $("creds-toast-warning")?.classList.add("hidden");
+  $("btn-retry-backend")?.classList.add("hidden");
+  $("btn-save-creds")?.setAttribute("disabled", "true");
+  $("btn-save-attributes")?.setAttribute("disabled", "true");
+  $("btn-run-query")?.setAttribute("disabled", "true");
+  const statusEl = $("db-status-text");
+  if (statusEl) {
+    statusEl.innerText = "DEMO · Sin conexión al backend";
+    statusEl.className = "text-amber-300";
+  }
+  await refreshParcels();
+  const firstId = parcels[0]?.id;
+  if (firstId) {
+    selectParcel(firstId);
+  }
+  switchTab("tab-resumen");
+  if (typeof map !== "undefined" && map) setTimeout(() => map.invalidateSize(), 100);
+}
+
+async function exitDemoMode() {
+  if (!isDemoMode) return;
+  isDemoMode = false;
+  demoResponder = null;
+  document.body.classList.remove("demo-mode");
+  document.title = DEFAULT_TITLE;
+  $("demo-banner")?.classList.add("hidden");
+  $("btn-save-creds")?.removeAttribute("disabled");
+  $("btn-save-attributes")?.removeAttribute("disabled");
+  $("btn-run-query")?.removeAttribute("disabled");
+  if (location.hash === "#demo") history.replaceState(null, "", "#tab-resumen");
+  parcels = [];
+  startNewChatSession();
+  renderFloatingParcels();
+  renderParcelsOnMap();
+  checkBackendStatusWithRetry();
+}
+
+$("btn-enter-demo")?.addEventListener("click", () => enterDemoMode());
+$("btn-exit-demo")?.addEventListener("click", () => exitDemoMode());
+
 (async function init() {
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  if (location.hash === "#demo") {
+    initMap();
+    await enterDemoMode();
+    return;
+  }
+
   track("session_start", { w: window.innerWidth, h: window.innerHeight });
 
-  const hashParams = new URLSearchParams(location.hash.slice(1));
   const sharedProfileId = hashParams.get("profile");
 
   // No bloquear mapa ni interfaz mientras un Space dormido despierta.
   checkBackendStatusWithRetry();
 
   try {
-    const r = await fetch(apiUrl("/credentials/status"));
+    const r = await apiFetch("/credentials/status");
     if (r.ok) {
       const s = await r.json();
       appEnv = s.env || "development";
@@ -3013,7 +3081,7 @@ $("btn-retry-backend")?.addEventListener("click", () => {
     const savedProfileId = localStorage.getItem("agrovision_profile_id");
     if (savedProfileId) {
       try {
-        const r = await fetch(apiUrl(`/profiles/${savedProfileId}`));
+        const r = await apiFetch(`/profiles/${savedProfileId}`);
         if (r.ok) {
           currentProfile = await r.json();
           profileId = currentProfile.id;

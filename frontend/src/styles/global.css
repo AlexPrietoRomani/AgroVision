@@ -9,6 +9,11 @@ body {
   background-color: #faf9f6; /* stone-50 cálido del mockup */
 }
 
+body.demo-mode #main,
+body.demo-mode #sidebar {
+  padding-top: 2.25rem;
+}
+
 /* Foco visible consistente en toda la aplicación (WCAG AA). */
 :focus-visible {
   outline: 2px solid #059669;

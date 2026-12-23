@@ -158,6 +158,12 @@ const { title = "AgroVisión — Plataforma Agronómica" } = Astro.props;
   </head>
 
   <body class="h-[100dvh] overflow-hidden text-stone-900 flex" data-mobile-view="map">
+    <!-- Banda fija de modo demostración -->
+    <div id="demo-banner" role="status" class="hidden fixed top-0 left-0 right-0 z-[1300] bg-amber-400 text-stone-950 border-b border-amber-500 px-3 py-1.5 flex items-center justify-between gap-2 text-xs font-bold shadow">
+      <span>DEMO — Datos de demostración (sin conexión a backend ni IA)</span>
+      <button id="btn-exit-demo" type="button" class="px-2.5 py-1 rounded bg-stone-900 text-amber-300 hover:bg-stone-800 text-[11px] font-bold shrink-0">Salir de la demo</button>
+    </div>
+
     <!-- Notificación flotante -->
     <div
       id="notif"
