@@ -254,6 +254,8 @@ Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Lo
 - **Helada:** `temperature_2m_min`, 7 días, `timezone=auto`, en el centroide ([Open-Meteo Forecast API](https://open-meteo.com/en/docs)). Media si mínima ≤ `frost_c`, alta si ≤ 0 °C. Máximo 5 peticiones simultáneas, 8 s de espera y caché de 1 h por coordenada a 2 decimales (por proceso).
 - **Condiciones de Open-Meteo** ([términos](https://open-meteo.com/en/terms), consultados el 2026-12-22): la API gratuita es solo para **uso no comercial**, con menos de 600 llamadas/min, 5 000/h y 10 000/día; datos CC BY 4.0 (exige atribución). Un uso comercial requiere plan de pago.
 
+**Modo demo (`/#demo`, Fase 14).** `frontend/src/scripts/demo.js` responde en el navegador con datos ficticios marcados «DEMO»: `apiFetch()` no llega a hacer ninguna petición a `/api`, no hay IA ni escritura en base de datos, y al salir se restaura el `localStorage` previo.
+
 **Contrato de artefactos** (`artifacts`, lista posiblemente vacía en `POST /api/chat` y en cada mensaje del historial):
 
 ```json
