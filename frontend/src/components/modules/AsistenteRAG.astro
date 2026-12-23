@@ -4,10 +4,17 @@
 
 <!-- Vista 2: Chat Assistant (Oculto por defecto) -->
 <div id="section2-chat" class="hidden flex-1 min-h-0 flex flex-col bg-stone-50 overflow-hidden">
-  <div class="bg-stone-900 text-white px-4 py-2 flex items-center justify-between shrink-0">
-    <span class="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse" aria-hidden="true"></span>
-    <h4 class="font-bold text-[11px] font-mono">Asistente AgroVisión</h4>
-    <span class="text-[10px] text-stone-300">Contexto Sincronizado</span>
+  <div class="bg-stone-900 text-white px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse shrink-0" aria-hidden="true"></span>
+      <h4 class="font-bold text-[11px] font-mono truncate">Asistente AgroVisión</h4>
+    </div>
+    <button
+      id="btn-new-chat"
+      type="button"
+      aria-label="Nueva conversación"
+      class="px-2 py-0.5 rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 text-[10px] font-semibold shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+    >Nueva conversación</button>
   </div>
   <div id="chat-history" class="flex-1 min-h-0 p-3 overflow-y-auto overflow-x-hidden space-y-3 text-xs">
     <p class="text-stone-600">Pregúntame sobre el NDVI, el clima o la densidad de tus parcelas.</p>

@@ -5,6 +5,7 @@
 import { esc } from "./escape.js";
 import { renderMarkdown } from "./markdown.js";
 import { createArtifactRenderer } from "./artifacts.js";
+import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -12,7 +13,7 @@ let parcels = [];
 let drawnGeojson = null;
 let map = null, drawnItems = null, parcelsLayer = null;
 let chartResumen = null, chartSatelite = null, chartWeather = null, chartAnalysis = null;
-const sessionId = "sess-" + Math.random().toString(36).slice(2);
+let sessionId = loadOrCreateSessionId(typeof localStorage !== "undefined" ? localStorage : null);
 let backendOk = false;
 let appEnv = "development";
 
@@ -2251,6 +2252,20 @@ async function sendChat() {
 }
 $("btn-chat").addEventListener("click", sendChat);
 $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+$("btn-new-chat")?.addEventListener("click", () => {
+  chatLoadSeq += 1;
+  sessionId = resetSessionId(typeof localStorage !== "undefined" ? localStorage : null);
+  artifactRenderer.destroyAll();
+  const historyEl = $("chat-history");
+  if (historyEl) {
+    historyEl.innerHTML = "";
+    renderSuggestedQuestions(historyEl);
+  }
+  const telId = $("telemetry-session-id");
+  if (telId) telId.innerText = sessionId;
+  setChatBusy(false);
+  track("chat_new_session", {});
+});
 
 // ===== Telemetría Modal =====
 function openTelemetryModal() {

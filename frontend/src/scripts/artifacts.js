@@ -178,16 +178,52 @@ function exportChartPng(canvases, filename) {
   }, "image/png");
 }
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/;
+const DAY_MS = 86400000;
+
+/**
+ * Parses an ISO date string into UTC milliseconds so timezone offsets never shift days.
+ * @param {string} label
+ * @returns {number | null}
+ */
+export function parseIsoDateMs(label) {
+  if (typeof label !== "string") return null;
+  const match = label.trim().match(ISO_DATE_RE);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Returns true when all labels are valid ISO dates.
+ * @param {unknown[]} labels
+ * @returns {boolean}
+ */
+export function isIsoDateArray(labels) {
+  return Array.isArray(labels) && labels.length > 0 && labels.every((l) => parseIsoDateMs(l) !== null);
+}
+
+/**
+ * Formats a UTC millisecond timestamp as YYYY-MM-DD.
+ * @param {number} ms
+ * @returns {string}
+ */
+export function formatDateTick(ms) {
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function computePointRadii(data) {
   const nonNullCount = data.filter((v) => v !== null).length;
-  const sparseAll = nonNullCount <= 12;
-  return data.map((v, idx) => {
-    if (v === null) return 0;
-    if (sparseAll) return 3.5;
-    const prevNull = idx === 0 || data[idx - 1] === null;
-    const nextNull = idx === data.length - 1 || data[idx + 1] === null;
-    return prevNull && nextNull ? 4 : 1.5;
-  });
+  const r = nonNullCount <= 12 ? 3.5 : 3;
+  return data.map((v) => (v === null ? 0 : r));
 }
 
 function axisTitle(unit, seriesList) {
@@ -198,11 +234,46 @@ function axisTitle(unit, seriesList) {
 
 function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
   const useTwoAxes = group.units.length === 2;
-  const scales = {
-    x: {
+  const useLinearDate = isIsoDateArray(xLabels);
+  const xMs = useLinearDate ? xLabels.map(parseIsoDateMs) : [];
+  const hasBars = group.series.some((s) => s.kind === "bar");
+
+  let xScale;
+  if (useLinearDate) {
+    const minMs = Math.min(...xMs);
+    const maxMs = Math.max(...xMs);
+    let pad = 0;
+    if (hasBars) {
+      const sorted = [...new Set(xMs)].sort((a, b) => a - b);
+      let minStep = DAY_MS;
+      if (sorted.length > 1) {
+        minStep = Math.min(...sorted.slice(1).map((v, i) => v - sorted[i]));
+      }
+      pad = Math.max(DAY_MS / 2, minStep * 0.55);
+    }
+    xScale = {
+      type: "linear",
+      min: minMs - pad,
+      max: maxMs + pad,
+      ticks: {
+        color: "#44403c",
+        font: { size: 9 },
+        maxRotation: 45,
+        autoSkip: true,
+        maxTicksLimit: 6,
+        callback: (value) => formatDateTick(Number(value)),
+      },
+      grid: { color: "#e7e5e4" },
+    };
+  } else {
+    xScale = {
       ticks: { color: "#44403c", font: { size: 9 }, maxRotation: 45, autoSkip: true, maxTicksLimit: 8 },
       grid: { color: "#e7e5e4" },
-    },
+    };
+  }
+
+  const scales = {
+    x: xScale,
     y: {
       type: "linear",
       display: true,
@@ -239,9 +310,10 @@ function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
     const unit = (s.unit || "").trim();
     const yAxisID = useTwoAxes && unit === group.units[1] ? "y1" : "y";
     const isBar = s.kind === "bar";
+    const data = useLinearDate ? s.data.map((y, i) => ({ x: xMs[i], y })) : s.data;
     return {
       label: unit ? `${s.label} (${unit})` : s.label,
-      data: s.data,
+      data,
       type: isBar ? "bar" : "line",
       yAxisID,
       borderColor: color,
@@ -249,15 +321,16 @@ function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
       borderWidth: 2,
       tension: 0.25,
       fill: false,
-      spanGaps: false,
+      spanGaps: true,
       pointRadius: isBar ? undefined : computePointRadii(s.data),
       pointHoverRadius: isBar ? undefined : 5,
+      ...(isBar && useLinearDate ? { maxBarThickness: 18 } : {}),
     };
   });
 
   return new ChartCtor(canvas, {
     type: "line",
-    data: { labels: xLabels, datasets },
+    data: { labels: useLinearDate ? undefined : xLabels, datasets },
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -269,7 +342,17 @@ function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
           position: "top",
           labels: { color: "#1c1917", boxWidth: 10, boxHeight: 10, font: { size: 10 }, padding: 8 },
         },
-        tooltip: { enabled: true },
+        tooltip: {
+          enabled: true,
+          ...(useLinearDate
+            ? {
+                callbacks: {
+                  title: (items) =>
+                    items.length ? formatDateTick(items[0].parsed.x) : "",
+                },
+              }
+            : {}),
+        },
       },
       scales,
     },
