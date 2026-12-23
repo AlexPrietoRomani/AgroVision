@@ -7,7 +7,7 @@ import { renderMarkdown } from "./markdown.js";
 import { createArtifactRenderer } from "./artifacts.js";
 import { loadOrCreateSessionId, resetSessionId } from "./session.js";
 import { createEmptyLlmState, getLlmProvider, buildLlmHeaders } from "./llm.js";
-import { apiUrl, describeNetworkError } from "./api.js";
+import { apiUrl, describeNetworkError, BACKEND_RETRY_DELAYS_MS } from "./api.js";
 
 // ===== Estado EFÍMERO (solo memoria; se borra al refrescar) =====
 let creds = {};
@@ -2836,28 +2836,49 @@ $("select-parcela").addEventListener("change", async () => {
   }
 });
 
+let backendRetryInFlight = false;
+
 async function checkBackendStatusWithRetry() {
+  if (backendRetryInFlight) return;
+  backendRetryInFlight = true;
   const statusEl = $("db-status-text");
-  const delays = [2000, 4000, 6000];
-  for (let attempt = 0; attempt <= delays.length; attempt++) {
-    try {
-      const r = await fetch(apiUrl("/status"));
-      if (r.ok) {
-        backendOk = true;
-        statusEl.innerText = "Backend conectado";
-        statusEl.classList.replace("text-stone-400", "text-emerald-400");
-        return;
+  const retryBtn = $("btn-retry-backend");
+  if (retryBtn) retryBtn.classList.add("hidden");
+
+  try {
+    for (let attempt = 0; attempt <= BACKEND_RETRY_DELAYS_MS.length; attempt++) {
+      try {
+        const r = await fetch(apiUrl("/status"));
+        if (r.ok) {
+          backendOk = true;
+          statusEl.innerText = "Backend conectado";
+          statusEl.classList.replace("text-stone-300", "text-emerald-400");
+          statusEl.classList.replace("text-stone-400", "text-emerald-400");
+          if (retryBtn) retryBtn.classList.add("hidden");
+          updateStatus();
+          checkMissingCredentials();
+          await refreshParcels();
+          if (!$("section2-chat")?.classList.contains("hidden")) loadChatHistory();
+          return;
+        }
+        if (r.status < 500 || attempt === BACKEND_RETRY_DELAYS_MS.length) break;
+      } catch {
+        if (attempt === BACKEND_RETRY_DELAYS_MS.length) break;
       }
-      if (r.status < 500 || attempt === delays.length) break;
-    } catch {
-      if (attempt === delays.length) break;
+      statusEl.innerText = "Despertando backend (puede tardar hasta 2 min si el Space está dormido)…";
+      await new Promise((resolve) => setTimeout(resolve, BACKEND_RETRY_DELAYS_MS[attempt]));
     }
-    statusEl.innerText = "Despertando backend (puede tardar si el Space estaba dormido)...";
-    await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    backendOk = false;
+    statusEl.innerText = "Backend no disponible";
+    if (retryBtn) retryBtn.classList.remove("hidden");
+  } finally {
+    backendRetryInFlight = false;
   }
-  backendOk = false;
-  statusEl.innerText = "Backend no disponible";
 }
+
+$("btn-retry-backend")?.addEventListener("click", () => {
+  checkBackendStatusWithRetry();
+});
 
 (async function init() {
   track("session_start", { w: window.innerWidth, h: window.innerHeight });
@@ -2865,7 +2886,8 @@ async function checkBackendStatusWithRetry() {
   const hashParams = new URLSearchParams(location.hash.slice(1));
   const sharedProfileId = hashParams.get("profile");
 
-  await checkBackendStatusWithRetry();
+  // No bloquear mapa ni interfaz mientras un Space dormido despierta.
+  checkBackendStatusWithRetry();
 
   try {
     const r = await fetch(apiUrl("/credentials/status"));
