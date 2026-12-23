@@ -28,6 +28,7 @@ load_dotenv()
 _HAS_GROQ = bool(os.getenv("DEV_GROQ_API_KEY"))
 _HAS_DB = bool(os.getenv("DATABASE_URL"))
 
+from backend.api.deps import get_user_keys, resolve_llm  # noqa: E402
 from backend.db import repositories as repo  # noqa: E402
 from backend.db.session import get_engine, get_sessionmaker  # noqa: E402
 from backend.services.agent import run_agent  # noqa: E402
@@ -78,7 +79,7 @@ def test_agente_llama_herramienta_ndvi() -> None:
                     session,
                     f"¿Cómo evolucionó el NDVI de {field_name}?",
                     session_id,
-                    os.environ["DEV_GROQ_API_KEY"],
+                    resolve_llm(get_user_keys()),
                     [field_name],
                 )
                 assert out["reply"]
