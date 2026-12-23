@@ -56,6 +56,7 @@ _MAX_POINTS = 400
 _MAX_ROWS = 100
 _MAX_PARCELS = 6
 _MAX_ALERT_LINES = 20
+EMPTY_VALUES = ("", "none", "null")
 
 
 def _in_range(date_value: object, start: str | None, end: str | None) -> bool:
@@ -365,11 +366,13 @@ async def ver_alertas(
     session: AsyncSession, field_name: str | None = None
 ) -> str | tuple[str, dict]:
     """Alertas de caída de índice y helada de una parcela o de todas."""
-    if field_name:
-        fields = await _find_fields(session, [field_name])
-        if isinstance(fields, str):
-            return fields
-    else:
+    fields = await _find_fields(session, [field_name]) if field_name else None
+    # Hay modelos que escriben "None" como texto: es "sin parcela" salvo que una se llame así.
+    if isinstance(fields, str) and field_name.lower() in EMPTY_VALUES:
+        field_name = fields = None
+    if isinstance(fields, str):
+        return fields
+    if fields is None:
         fields = await repo.list_fields(session)
     if not fields:
         return "No hay parcelas registradas: no se evaluó ninguna alerta."
@@ -417,7 +420,14 @@ def _list(items: dict, maximum: int, minimum: int = 1) -> dict:
     return {"type": "array", "items": items, "minItems": minimum, "maxItems": maximum}
 
 
+def _nullable(spec: dict) -> dict:
+    """Los modelos mandan null en lo opcional; sin admitirlo, Groq rechaza la llamada."""
+    enum = {"enum": [*spec["enum"], None]} if "enum" in spec else {}
+    return {**spec, **enum, "type": [spec["type"], "null"]}
+
+
 def _tool(name: str, description: str, required: list[str], **properties: dict) -> dict:
+    properties = {k: v if k in required else _nullable(v) for k, v in properties.items()}
     parameters = {"type": "object", "properties": properties, "required": required}
     return {
         "type": "function",

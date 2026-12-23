@@ -13,11 +13,13 @@ Ejecución:
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from backend.services import tools
+from backend.services.agent import _parse_args
 from backend.services.tools import TOOLS_SCHEMA, _describe_trend, _in_range
 
 
@@ -83,3 +85,31 @@ async def test_clima_consulta_la_serie_de_la_parcela(monkeypatch: pytest.MonkeyP
     out = await tools.get_weather_context(session, "Lote A", "2026-01-01", "2026-02-28")
 
     assert "3.0 mm" in out
+
+
+def test_todo_parametro_opcional_admite_null() -> None:
+    """Los modelos mandan null en lo opcional: un esquema solo de texto hace fallar a Groq."""
+    for tool in TOOLS_SCHEMA:
+        parameters = tool["function"]["parameters"]
+        for name, spec in parameters["properties"].items():
+            where = f"{tool['function']['name']}.{name}"
+            nullable = isinstance(spec["type"], list) and "null" in spec["type"]
+            assert nullable == (name not in parameters["required"]), where
+            if "enum" in spec:
+                assert (None in spec["enum"]) == nullable, where
+
+
+@pytest.mark.parametrize("empty", [None, "", "none", "NULL", "None"])
+def test_opcionales_vacios_se_ignoran(empty: str | None) -> None:
+    raw = json.dumps(
+        {"field_name": "Lote A", "index": empty, "start_date": empty, "end_date": empty}
+    )
+    assert _parse_args("get_vegetation_index_trend", raw) == {"field_name": "Lote A"}
+
+
+def test_obligatorios_no_se_descartan_y_el_enum_sigue_validando() -> None:
+    assert _parse_args("resumen_parcela", '{"field_name": "None"}') == {"field_name": "None"}
+    with pytest.raises(ValueError, match="solo admite: ndvi"):
+        _parse_args("get_vegetation_index_trend", '{"field_name": "A", "index": "xyz"}')
+    with pytest.raises(TypeError):
+        _parse_args("resumen_parcela", '{"field_name": null}')

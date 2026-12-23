@@ -118,7 +118,17 @@ async def build_alerts(
     forecasts = await _forecasts({p for f in fields if (p := _point(f))})
     for field in fields:
         reasons: dict[str, list[str]] = {}
-        for index in DROP_INDICES:
+        # Sin selección se sigue NDVI, como informa la API de parcelas.
+        followed = list(field.selected_indices or ["ndvi"])
+        indices = [index for index in DROP_INDICES if index in followed]
+        if not indices:
+            skip(
+                "caida_indice",
+                field,
+                f"Ningún índice que sigue la parcela ({', '.join(followed).upper()}) admite "
+                f"alerta de caída (solo {', '.join(DROP_INDICES).upper()}).",
+            )
+        for index in indices:
             series = await repo.get_index_series(session, field.id, index)
             alert, reason = evaluate_drop(series, drop_pct, today, index.upper())
             add("caida_indice", field, index, alert)
