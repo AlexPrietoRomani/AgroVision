@@ -67,9 +67,7 @@ class TestEnsureSchemaInitialized:
         _INITIALIZED_DSNS.clear()
         with patch("backend.db.session.apply_migrations") as mock_apply:
             mock_apply.return_value = ["0001_initial_schema.sql", "0002_field_selected_indices.sql"]
-            result = await ensure_schema_initialized(
-                "postgresql+asyncpg://user1:pass1@host1/db1"
-            )
+            result = await ensure_schema_initialized("postgresql+asyncpg://user1:pass1@host1/db1")
             assert result == ["0001_initial_schema.sql", "0002_field_selected_indices.sql"]
             assert len(_INITIALIZED_DSNS) == 1
             mock_apply.assert_awaited_once_with("postgresql+asyncpg://user1:pass1@host1/db1")
@@ -80,15 +78,11 @@ class TestEnsureSchemaInitialized:
         with patch("backend.db.session.apply_migrations") as mock_apply:
             # Primera llamada - retorna aplicaciones
             mock_apply.return_value = ["0001_initial_schema.sql"]
-            _ = await ensure_schema_initialized(
-                "postgresql+asyncpg://user1:pass1@host1/db1"
-            )
+            _ = await ensure_schema_initialized("postgresql+asyncpg://user1:pass1@host1/db1")
             assert mock_apply.await_count == 1
 
             # Segunda llamada con mismo DSN - debería usar caché
-            _ = await ensure_schema_initialized(
-                "postgresql+asyncpg://user1:pass1@host1/db1"
-            )
+            _ = await ensure_schema_initialized("postgresql+asyncpg://user1:pass1@host1/db1")
             assert mock_apply.await_count == 1
 
     @pytest.mark.asyncio
@@ -97,19 +91,17 @@ class TestEnsureSchemaInitialized:
         with patch("backend.db.session.apply_migrations") as mock_apply:
             mock_apply.side_effect = lambda dsn: [f"migración_{dsn.split('//')[-1]}"]
 
-            _ = await ensure_schema_initialized(
-                "postgresql+asyncpg://user1:pass1@host1/db1"
-            )
-            _ = await ensure_schema_initialized(
-                "postgresql+asyncpg://user2:pass2@host2/db2"
-            )
+            _ = await ensure_schema_initialized("postgresql+asyncpg://user1:pass1@host1/db1")
+            _ = await ensure_schema_initialized("postgresql+asyncpg://user2:pass2@host2/db2")
 
             assert len(_INITIALIZED_DSNS) == 2
             assert mock_apply.await_count == 2
 
+
 class TestUserKeysAndDeps:
     def test_placeholder_extended(self) -> None:
         from backend.api.deps import _is_placeholder
+
         assert _is_placeholder("postgresql://postgres.<proyecto>:pass@host:5432/postgres") is True
         assert _is_placeholder("postgresql://user:placeholder_pass@host/db") is True
         assert _is_placeholder("postgresql://user:secret@host/db") is False
@@ -132,9 +124,7 @@ class TestUserKeysAndDeps:
             assert keys.supabase_key is None
 
             # Con header en producción -> toma el header
-            keys_with_header = get_user_keys(
-                x_user_database_url="postgresql://user:pass@host/db"
-            )
+            keys_with_header = get_user_keys(x_user_database_url="postgresql://user:pass@host/db")
             assert keys_with_header.database_url == "postgresql://user:pass@host/db"
         finally:
             get_settings.cache_clear()
@@ -159,3 +149,20 @@ class TestUserKeysAndDeps:
             assert res["dsn_valid"] is True
         finally:
             get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://usuario:s3creto@<host>:5432/postgres",
+        "postgresql://usuario:s3creto/resto@host:5432/postgres",
+    ],
+)
+def test_error_de_dsn_no_filtra_credenciales(dsn: str) -> None:
+    """El ValueError no repite el DSN ni fragmentos de la contraseña."""
+    from backend.db.session import _async_url
+
+    with pytest.raises(ValueError) as error:
+        _async_url(dsn)
+    assert "s3creto" not in str(error.value)
+    assert error.value.__suppress_context__ or error.value.__context__ is None

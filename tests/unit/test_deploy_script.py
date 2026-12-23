@@ -23,6 +23,17 @@ from pathlib import Path
 
 import pytest
 
+
+def _find_bash() -> str:
+    """En Windows usa Git Bash: el `bash` del PATH suele ser el de WSL."""
+    git = shutil.which("git")
+    if os.name != "nt" or git is None:
+        return "bash"
+    candidates = (parent / "bin" / "bash.exe" for parent in Path(git).parents)
+    return next((str(path) for path in candidates if path.is_file()), "bash")
+
+
+BASH = _find_bash()
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEPLOY_SCRIPT = REPO_ROOT / "scripts" / "deploy_hf.sh"
 DOCKERIGNORE = REPO_ROOT / ".dockerignore"
@@ -51,11 +62,12 @@ def _run(
 ) -> subprocess.CompletedProcess[str]:
     """Ejecuta la copia temporal del script y captura stdout/stderr."""
     return subprocess.run(
-        [str(workspace / "scripts" / "deploy_hf.sh"), *args],
+        [BASH, (workspace / "scripts" / "deploy_hf.sh").as_posix(), *args],
         cwd=workspace,
         env=env if env is not None else _clean_env(),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=30,
         check=False,
     )
@@ -80,9 +92,10 @@ def test_script_exists_with_executable_bit_and_strict_mode() -> None:
 def test_shell_scripts_pass_bash_syntax_check(script: Path) -> None:
     """Todos los scripts POSIX superan `bash -n` sin errores de sintaxis."""
     result = subprocess.run(
-        ["bash", "-n", str(script)],
+        [BASH, "-n", script.as_posix()],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -111,6 +124,12 @@ def test_dockerfile_and_dockerignore_include_supabase_migrations() -> None:
     }
     assert "supabase/" not in ignored
     assert "supabase/migrations/" not in ignored
+
+
+def test_dockerfile_backend_copies_supabase_migrations() -> None:
+    """La imagen solo-backend también aplica migraciones al conectar la BD."""
+    dockerfile = (REPO_ROOT / "Dockerfile.backend").read_text(encoding="utf-8")
+    assert "COPY --chown=user supabase/migrations/ ./supabase/migrations/" in dockerfile
 
 
 def test_dry_run_succeeds_without_token_and_preserves_readme(tmp_path: Path) -> None:
@@ -142,9 +161,7 @@ def test_dry_run_does_not_leak_hf_token(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("legacy_space_id", ["", "alexprieto/agrovision"])
-def test_dry_run_normalizes_default_space_id(
-    tmp_path: Path, legacy_space_id: str
-) -> None:
+def test_dry_run_normalizes_default_space_id(tmp_path: Path, legacy_space_id: str) -> None:
     """Un Space vacío o heredado se normaliza al id oficial por defecto."""
     workspace = _copy_workspace(tmp_path)
 
