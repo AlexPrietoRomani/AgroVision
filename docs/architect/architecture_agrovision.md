@@ -33,7 +33,7 @@ flowchart TB
         SB[("Supabase<br/>─────────────<br/>PostgreSQL+PostGIS<br/>Storage · PGMQ (standby)")]
         COP["Copernicus CDSE<br/>─────────────<br/>Sentinel-2 L2A<br/>(Statistical + Process API)"]
         NASA["Open-Meteo<br/>─────────────<br/>Agroclima histórico<br/>(sin llave)"]
-        GROQ["Groq<br/>─────────────<br/>Llama 3<br/>(LLM, function calling)"]
+        GROQ["Groq<br/>─────────────<br/>gpt-oss-120b<br/>(LLM, function calling)"]
     end
 
     U1 -->|"Analiza lotes, consulta, explora"| APP
@@ -114,11 +114,11 @@ flowchart LR
 - **Endpoints:** `POST /api/count` · `GET /api/count/{id}` (responden 503 en standby)
 
 #### 2.2.5 Asistente Agéntico (RAG)
-- **Rol:** Chat conversacional con Groq/Llama 3 y 3 herramientas tipadas (tendencia NDVI, clima, densidad)
-- **Endpoints:** `POST /api/chat`
-- **UI:** Historial de chat con tool_logs, input + botón enviar
-- **Backend:** `services/agent.py` (orquestación tool-calling) + `services/tools.py` (3 herramientas)
-- **Datos:** `chat_messages` (memoria conversacional)
+- **Rol:** Chat conversacional con Groq (`GROQ_MODEL`, por defecto `openai/gpt-oss-120b`) y 8 herramientas tipadas de consulta y visualización (§3.5)
+- **Endpoints:** `POST /api/chat` · `GET /api/chat/history/{session_id}`
+- **UI:** Historial de chat con tool_logs y artefactos (gráfica, tabla, mapa), input + botón enviar
+- **Backend:** `services/agent.py` (orquestación tool-calling) + `services/tools.py` (herramientas)
+- **Datos:** `chat_messages` (memoria conversacional y artefactos)
 
 #### 2.2.6 Credenciales
 - **Rol:** Capturar llaves BYOK del usuario (Groq, Copernicus, Supabase) y nunca persistirlas
@@ -223,18 +223,43 @@ PATCH /api/fields/{id} {selected_indices: ["ndvi","ndwi","ndre"]}
 ### 3.5 Agente RAG Acotado a Parcela (Function Calling)
 
 ```
-POST /api/chat → history + message + field_id/field_name + TOOLS_SCHEMA → Groq (Llama 3)
+POST /api/chat → history + message + field_id/field_name + TOOLS_SCHEMA → Groq (GROQ_MODEL)
                                                                             ↓
                                                                    ¿tool_calls? ─sí→ ejecutar herramienta → resultado → Groq
                                                                             | no
                                                                             ↓
-                                                                   reply + tool_logs → chat_messages
+                                                                   reply + tool_logs + artifacts → chat_messages
 ```
 
-**Herramientas:**
-1. `get_vegetation_index_trend(field_name, start, end)` — tendencia de cualquier índice
-2. `get_weather_context(lat, lon, start, end)` — resumen climático mensual
-3. `get_field_planting_density(field_name)` — densidad plantas/ha (en desarrollo, depende del Conteo)
+**Herramientas** (el modelo solo elige parcelas, variables y fechas; nunca aporta valores):
+
+| Herramienta | Argumentos (opcionales entre corchetes) | Artefacto |
+| :--- | :--- | :--- |
+| `get_vegetation_index_trend` | `field_name`, [`index`, `start_date`, `end_date`] | — |
+| `get_weather_context` | `field_name`, [`start_date`, `end_date`] | — |
+| `get_field_planting_density` | `field_name` (en desarrollo, depende del Conteo) | — |
+| `mostrar_grafica` | `field_name`, `variables[]`, [fechas] | `chart` |
+| `comparar_parcelas` | `field_names[]` (2–6), `variable`, [fechas] | `chart` (una serie por parcela) |
+| `mostrar_tabla` | `field_names[]`, `variables[]`, [fechas] | `table` |
+| `mostrar_mapa` | `field_names[]` | `map` |
+| `resumen_parcela` | `field_name` | `table` |
+
+Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Los argumentos se validan contra el esquema; uno inválido vuelve al modelo como texto, sin 500.
+
+**Contrato de artefactos** (`artifacts`, lista posiblemente vacía en `POST /api/chat` y en cada mensaje del historial):
+
+```json
+{"type": "chart", "title": "...", "kind": "line|bar", "x": ["2026-01-01"],
+ "series": [{"label": "NDVI", "unit": "", "kind": "line", "data": [0.71]}]}
+{"type": "table", "title": "...", "columns": ["Parcela"], "rows": [["Lote A"]]}
+{"type": "map", "title": "...", "field_ids": ["uuid"]}
+```
+
+- **Alineación:** los índices tienen un punto por pasada y el clima es mensual (fechado el día 1). `x` es la unión ordenada de fechas y cada serie vale `null` donde no tiene dato; no se interpola. La UI debe unir los huecos (`spanGaps`).
+- **Rango:** 12 meses por defecto en las visualizaciones; el fin nunca pasa de hoy.
+- **Topes:** 5 artefactos por respuesta, 400 puntos por serie, 6 series por gráfica, 100 filas por tabla. Los recortes conservan lo más reciente y se declaran en el título.
+- **Cuota:** al modelo le llega un resumen corto; los artefactos del historial no se le reenvían.
+- **Prudencia:** el prompt incluye la fecha de hoy y prohíbe proponer dosis, productos o diagnósticos sin datos; las causas se presentan como hipótesis. Es una instrucción al modelo, no un filtro.
 
 **Detalles de acotamiento:**
 - Al interactuar con el chat, la UI incluye el `field_id` y `field_name` de la parcela seleccionada.
@@ -385,8 +410,8 @@ sequenceDiagram
         Groq-->>G: reply final
     end
     G->>DB: INSERT chat_messages
-    G-->>C: {reply, tool_logs}
-    C->>C: Renderiza respuesta + tool logs
+    G-->>C: {reply, tool_logs, artifacts}
+    C->>C: Renderiza respuesta, tool logs y artefactos
 ```
 
 ### 4.5 Configurar Credenciales BYOK
@@ -513,6 +538,7 @@ erDiagram
         text session_id "hilo conversacional"
         text role "user|assistant"
         text content
+        jsonb artifacts "default []"
         timestamp created_at
         uuid field_id FK "nullable"
     }
@@ -541,7 +567,7 @@ erDiagram
 | `weather_data` | Registro histórico horario de 13 variables de clima de Open-Meteo | `0001_initial_schema.sql` | 24 pts/día × variables por parcela |
 | `user_profiles` | Perfiles de usuario y preferencias de sesión asociadas de forma segura | `0001_initial_schema.sql` | 1 por host Supabase |
 | `plant_counts` | Resultados de conteo por dron (standby, sin escrituras) | `0001_initial_schema.sql` | 0 (inactiva) |
-| `chat_messages` | Memoria conversacional del agente RAG | `0001_initial_schema.sql` | Variable por sesión |
+| `chat_messages` | Memoria conversacional del agente RAG | `0001_initial_schema.sql`, `0003_chat_message_artifacts.sql` | Variable por sesión |
 | `events` | Telemetría de UI/backend (opcional, si `EVENTS_PERSIST=true`) | `0001_initial_schema.sql` | ~500 últimos en buffer |
 
 ### 5.3 Constraints y Relaciones Clave
@@ -628,7 +654,7 @@ La nueva arquitectura es **un servicio público de un solo origen** (gateway en 
 | **Abuso del ingest de telemetría** (`POST /api/events`) | Spam de eventos | Buffer **acotado** (`deque(maxlen=500)`) ✅; persistencia **off por defecto** (`EVENTS_PERSIST=false`) ✅; cubierto por rate limiting ✅. |
 | **Fuga de secretos** | Exponer llaves BYOK | Nunca se persisten; viajan en cabeceras `X-User-*` y se descartan ✅. La telemetría **redacta** claves sensibles ✅. No se loguean cabeceras ✅. `.env` fuera del bundle (`.gitignore`) ✅. |
 | **SSRF** (URLs de datos controladas por el usuario) | Forzar al server a conectar a hosts internos | El usuario solo apunta a **su propia** BD; conviene validar esquema/host de Supabase URL (📋 pendiente: allowlist de hosts). |
-| **Inyección de prompt** (agente RAG) | Manipular al LLM | El agente solo expone **3 herramientas tipadas de solo-lectura**; no ejecuta acciones destructivas ✅. |
+| **Inyección de prompt** (agente RAG) | Manipular al LLM | El agente solo expone **8 herramientas tipadas que no modifican datos del usuario** (el clima se cachea en BD); no ejecuta acciones destructivas ✅. |
 | **Agotamiento de recursos** (polígonos enormes, heatmap) | OOM/CPU | `resx/resy` fijos y rango acotado en NDVI ✅; `MAX_UPLOAD_MB` en subidas ✅. |
 | **Clickjacking / MIME sniffing / XSS heredado** | Embeber la app, sniffing | Cabeceras `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` ✅. |
 | **CORS demasiado abierto** | Peticiones cross-site con credenciales | UI y API son **mismo origen** en HF (no requiere CORS). `ALLOWED_ORIGINS` se restringe por entorno ✅. |

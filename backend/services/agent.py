@@ -33,9 +33,7 @@ Ejemplo de Integración:
 from __future__ import annotations
 
 import datetime as dt
-import inspect
 import json
-from collections.abc import Callable
 
 import httpx
 from fastapi import HTTPException
@@ -48,6 +46,8 @@ from backend.services.tools import TOOL_DISPATCH, TOOLS_SCHEMA
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _MAX_TOOL_ROUNDS = 4
 _MAX_HISTORY = 20
+_MAX_ARTIFACTS = 5
+_PARAMETERS = {t["function"]["name"]: t["function"]["parameters"] for t in TOOLS_SCHEMA}
 
 
 def _system_prompt(field_names: list[str], current_field: str | None = None) -> str:
@@ -66,7 +66,14 @@ def _system_prompt(field_names: list[str], current_field: str | None = None) -> 
         "concisa y técnica. Dispones de herramientas para consultar el NDVI, el clima y "
         "la densidad de las parcelas del usuario; úsalas en vez de inventar datos. Si una "
         "herramienta indica que algo está 'en desarrollo', acláralo. "
-        f"Parcelas disponibles: {parcelas}."
+        f"Parcelas disponibles: {parcelas}. "
+        f"Hoy es {dt.date.today().isoformat()}. "
+        "Si piden ver, graficar, comparar o tabular, usa las herramientas mostrar_*, "
+        "comparar_parcelas o resumen_parcela: el usuario ya ve el resultado, así que no "
+        "repitas la tabla ni listes sus valores; coméntalo en pocas frases. "
+        "No inventes dosis, productos ni diagnósticos: sin datos que los respalden no los "
+        "propongas. Distingue los datos de las causas posibles, que presentas solo como "
+        "hipótesis a confirmar en campo."
     )
     if current_field:
         prompt += (
@@ -112,39 +119,70 @@ async def _groq_chat(api_key: str, messages: list[dict], use_tools: bool) -> dic
         raise HTTPException(502, "No se pudo obtener respuesta de Groq.") from None
 
 
-def _parse_args(tool: Callable, session: AsyncSession, raw: str) -> dict:
-    """Valida los argumentos que propone el modelo (todos son texto; las fechas, ISO).
+def _parse_args(name: str, raw: str) -> dict:
+    """Valida los argumentos que propone el modelo contra el esquema de la herramienta.
 
     Raises:
-        TypeError: Si no son un objeto de textos que encaje con la firma de la herramienta.
-        ValueError: Si el JSON o una fecha no son válidos.
+        TypeError: Si faltan, sobran o tienen otro tipo.
+        ValueError: Si el JSON, un valor del catálogo o una fecha no son válidos.
     """
+    schema = _PARAMETERS[name]
     args = json.loads(raw or "{}")
     if not isinstance(args, dict):
         raise TypeError("se esperaba un objeto JSON")
     args = {key: value for key, value in args.items() if value is not None}
-    if not all(isinstance(value, str) for value in args.values()):
-        raise TypeError("todos los argumentos deben ser texto")
-    inspect.signature(tool).bind(session, **args)
+    if unknown := set(args) - set(schema["properties"]):
+        raise TypeError(f"argumentos desconocidos: {', '.join(sorted(unknown))}")
+    if missing := set(schema["required"]) - set(args):
+        raise TypeError(f"faltan argumentos: {', '.join(sorted(missing))}")
+
+    for key, value in args.items():
+        spec = schema["properties"][key]
+        if spec["type"] == "array":
+            if not isinstance(value, list):
+                raise TypeError(f"'{key}' debe ser una lista")
+            if not spec["minItems"] <= len(value) <= spec["maxItems"]:
+                raise ValueError(
+                    f"'{key}' admite de {spec['minItems']} a {spec['maxItems']} elementos"
+                )
+            items, spec = value, spec["items"]
+        else:
+            items = [value]
+        if not all(isinstance(item, str) for item in items):
+            raise TypeError(f"'{key}' debe ser texto")
+        if "enum" in spec and not set(items) <= set(spec["enum"]):
+            raise ValueError(f"'{key}' solo admite: {', '.join(spec['enum'])}")
+
     for key in ("start_date", "end_date"):
         if key in args:
-            dt.date.fromisoformat(args[key])
+            args[key] = dt.date.fromisoformat(args[key]).isoformat()
+    today = dt.date.today().isoformat()
+    start = args.get("start_date")
+    if start and start > min(args.get("end_date", today), today):
+        raise ValueError("el rango de fechas está vacío o empieza en el futuro")
     return args
 
 
-async def _run_tool(session: AsyncSession, name: str, raw: str) -> tuple[dict, str]:
-    """Ejecuta una herramienta; los fallos vuelven al modelo como texto, no como 500."""
+async def _run_tool(session: AsyncSession, name: str, raw: str) -> tuple[dict, str, dict | None]:
+    """Ejecuta una herramienta; los fallos vuelven al modelo como texto, no como 500.
+
+    Returns:
+        tuple: (argumentos, texto para el modelo, artefacto para la UI o None).
+    """
     tool = TOOL_DISPATCH.get(name)
     if tool is None:
-        return {}, f"Herramienta desconocida: {name}."
+        return {}, f"Herramienta desconocida: {name}.", None
     try:
-        args = _parse_args(tool, session, raw)
+        args = _parse_args(name, raw)
     except (TypeError, ValueError) as error:
-        return {}, f"Error: argumentos inválidos para {name}: {error}"
+        return {}, f"Error: argumentos inválidos para {name}: {error}", None
     try:
-        return args, await tool(session, **args)
+        result = await tool(session, **args)
     except httpx.HTTPError:
-        return args, f"Error: la fuente de datos de {name} no respondió."
+        return args, f"Error: la fuente de datos de {name} no respondió.", None
+    if isinstance(result, tuple):
+        return args, *result
+    return args, result, None
 
 
 async def run_agent(
@@ -170,7 +208,7 @@ async def run_agent(
         field_name (str, opcional): Nombre de la parcela para acotar el prompt. Por defecto None.
 
     Returns:
-        dict: {reply, tool_logs, session_id}.
+        dict: {reply, tool_logs, session_id, artifacts}.
     """
     await repo.save_chat_message(
         session, session_id=session_id, role="user", content=message, field_id=field_id
@@ -180,15 +218,13 @@ async def run_agent(
     messages += [{"role": row.role, "content": row.content} for row in history[-_MAX_HISTORY:]]
 
     tool_logs: list[dict] = []
+    artifacts: list[dict] = []
     for _ in range(_MAX_TOOL_ROUNDS):
         choice = await _groq_chat(api_key, messages, use_tools=True)
         tool_calls = choice.get("tool_calls")
         if not tool_calls:
             reply = choice.get("content") or ""
-            await repo.save_chat_message(
-                session, session_id=session_id, role="assistant", content=reply, field_id=field_id
-            )
-            return {"reply": reply, "tool_logs": tool_logs, "session_id": session_id}
+            break
 
         # Solo lo que la API acepta de vuelta (sin `reasoning` ni otros extras).
         messages.append(
@@ -196,14 +232,32 @@ async def run_agent(
         )
         for call in tool_calls:
             name = call["function"]["name"]
-            args, result = await _run_tool(session, name, call["function"].get("arguments"))
+            args, result, artifact = await _run_tool(
+                session, name, call["function"].get("arguments")
+            )
+            if artifact and len(artifacts) < _MAX_ARTIFACTS:
+                artifacts.append(artifact)
+            elif artifact:
+                result = f"No se muestra: máximo {_MAX_ARTIFACTS} artefactos por respuesta."
             tool_logs.append({"tool": name, "args": args})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
-    # Si se agotaron las rondas de herramientas, pide una respuesta final sin tools.
-    final = await _groq_chat(api_key, messages, use_tools=False)
-    reply = final.get("content") or "(sin respuesta)"
+    else:
+        # Si se agotaron las rondas de herramientas, pide una respuesta final sin tools.
+        final = await _groq_chat(api_key, messages, use_tools=False)
+        reply = final.get("content") or "(sin respuesta)"
+
     await repo.save_chat_message(
-        session, session_id=session_id, role="assistant", content=reply, field_id=field_id
+        session,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        field_id=field_id,
+        artifacts=artifacts,
     )
-    return {"reply": reply, "tool_logs": tool_logs, "session_id": session_id}
+    return {
+        "reply": reply,
+        "tool_logs": tool_logs,
+        "session_id": session_id,
+        "artifacts": artifacts,
+    }

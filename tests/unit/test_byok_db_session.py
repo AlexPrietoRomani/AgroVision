@@ -66,9 +66,17 @@ class TestEnsureSchemaInitialized:
     async def test_first_initialization_with_mock(self) -> None:
         _INITIALIZED_DSNS.clear()
         with patch("backend.db.session.apply_migrations") as mock_apply:
-            mock_apply.return_value = ["0001_initial_schema.sql", "0002_field_selected_indices.sql"]
+            mock_apply.return_value = [
+                "0001_initial_schema.sql",
+                "0002_field_selected_indices.sql",
+                "0003_chat_message_artifacts.sql",
+            ]
             result = await ensure_schema_initialized("postgresql+asyncpg://user1:pass1@host1/db1")
-            assert result == ["0001_initial_schema.sql", "0002_field_selected_indices.sql"]
+            assert result == [
+                "0001_initial_schema.sql",
+                "0002_field_selected_indices.sql",
+                "0003_chat_message_artifacts.sql",
+            ]
             assert len(_INITIALIZED_DSNS) == 1
             mock_apply.assert_awaited_once_with("postgresql+asyncpg://user1:pass1@host1/db1")
 

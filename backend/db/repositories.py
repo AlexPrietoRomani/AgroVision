@@ -337,6 +337,7 @@ async def save_chat_message(
     content: str,
     user_id: str | None = None,
     field_id: str | None = None,
+    artifacts: list[dict] | None = None,
 ) -> Row:
     """Persiste un turno de chat (con parcela opcional) y devuelve id y rol.
 
@@ -347,14 +348,17 @@ async def save_chat_message(
         content (str): Contenido del mensaje.
         user_id (str, opcional): Identificador del usuario. Por defecto None.
         field_id (str, opcional): Identificador de la parcela asociada. Por defecto None.
+        artifacts (list[dict], opcional): Gráficas, tablas o mapas de la respuesta.
 
     Returns:
         Row: Fila insertada conteniendo el id y rol.
     """
     result = await session.execute(
         text(
-            "insert into chat_messages (user_id, session_id, role, content, field_id) "
-            "values (:user_id, :session_id, :role, :content, :field_id) returning id, role"
+            "insert into chat_messages "
+            "(user_id, session_id, role, content, field_id, artifacts) "
+            "values (:user_id, :session_id, :role, :content, :field_id, "
+            "cast(:artifacts as jsonb)) returning id, role"
         ),
         {
             "user_id": user_id,
@@ -362,6 +366,7 @@ async def save_chat_message(
             "role": role,
             "content": content,
             "field_id": str(field_id) if field_id else None,
+            "artifacts": json.dumps(artifacts or []),
         },
     )
     row = result.first()
@@ -381,14 +386,14 @@ async def get_chat_history(
     Returns:
         list[Row]: Lista de filas con el rol, contenido y fecha de creación de los mensajes.
     """
-    query = "select role, content, created_at from chat_messages where session_id = :sid"
+    query = "select role, content, artifacts, created_at from chat_messages where session_id = :sid"
     params = {"sid": session_id}
     if field_id:
         query += " and field_id = :fid"
         params["fid"] = str(field_id)
     else:
         query += " and field_id is null"
-        
+
     query += " order by created_at, id"
     result = await session.execute(text(query), params)
     return list(result.all())
@@ -402,29 +407,27 @@ async def delete_chat_for_session(session: AsyncSession, session_id: str) -> Non
     await session.commit()
 
 
-async def upsert_weather_data(
-    session: AsyncSession, field_id: Any, data: list[dict]
-) -> int:
+async def upsert_weather_data(session: AsyncSession, field_id: Any, data: list[dict]) -> int:
     """
     Inserta o actualiza datos horarios de clima en la tabla `weather_data`.
-    
+
     Args:
         session (AsyncSession): Sesión async.
         field_id (Any): Parcela asociada.
         data (list[dict]): Lista de diccionarios con las variables horarias y 'timestamp'.
-        
+
     Returns:
         int: Número de filas procesadas.
     """
     if not data:
         return 0
-        
+
     params = []
     for row in data:
         p = dict(row)
         p["field_id"] = str(field_id)
         params.append(p)
-        
+
     await session.execute(
         text(
             "insert into weather_data ("
@@ -477,9 +480,9 @@ def _parse_timestamp(val: str | None) -> dt.datetime | None:
     try:
         # Si es formato simple YYYY-MM-DD de 10 caracteres
         if len(val) == 10:
-            return dt.datetime.combine(
-                dt.date.fromisoformat(val), dt.time.min
-            ).replace(tzinfo=dt.UTC)
+            return dt.datetime.combine(dt.date.fromisoformat(val), dt.time.min).replace(
+                tzinfo=dt.UTC
+            )
         # Formato ISO completo
         val_clean = val.replace("Z", "+00:00")
         return dt.datetime.fromisoformat(val_clean)
@@ -494,7 +497,7 @@ async def get_weather_series(
     try:
         query = "select * from weather_data where field_id = :fid"
         params: dict[str, Any] = {"fid": str(field_id)}
-        
+
         if start:
             parsed_start = _parse_timestamp(start)
             if parsed_start:
@@ -506,14 +509,14 @@ async def get_weather_series(
                 # Si el parámetro end es una fecha YYYY-MM-DD de 10 caracteres,
                 # extendemos al final del día (23:59:59.999999) para incluir todas las horas.
                 if isinstance(end, str) and len(end) == 10:
-                    parsed_end = dt.datetime.combine(
-                        parsed_end.date(), dt.time.max
-                    ).replace(tzinfo=dt.UTC)
+                    parsed_end = dt.datetime.combine(parsed_end.date(), dt.time.max).replace(
+                        tzinfo=dt.UTC
+                    )
                 query += " and timestamp <= :end"
                 params["end"] = parsed_end
-            
+
         query += " order by timestamp"
-        
+
         result = await session.execute(text(query), params)
         # Convert tuples to dicts, resolving UUID and datetime objects to strings
         rows = []
@@ -533,6 +536,7 @@ async def get_weather_series(
 # ---------------------------------------------------------------------------
 # Perfiles de usuario (Fase 15)
 # ---------------------------------------------------------------------------
+
 
 async def upsert_profile(
     session: AsyncSession,

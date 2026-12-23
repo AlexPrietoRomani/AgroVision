@@ -18,7 +18,7 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 - **Teledetección multiespectral:** Sentinel-2, 5 índices (NDVI/EVI/SAVI/NDWI/NDRE), serie mensual 5 años
 - **Persistencia climática horaria:** historial de 13 variables del clima guardadas en base de datos (Open-Meteo)
 - **Perfiles y sesión:** gestión de preferencias y modos de sesión (efímera, guardada temporal y compartida read-only)
-- **Asistente RAG acotado:** chat conversacional con Groq/Llama 3 contextualizado por la parcela activa
+- **Asistente RAG acotado:** chat conversacional con Groq (modelo configurable con `GROQ_MODEL`, por defecto `openai/gpt-oss-120b`) contextualizado por la parcela activa; muestra gráficas, tablas y mapa con datos reales de la BD
 - **Explorador de Datos:** consultas SQL directas a tablas de Supabase + diagrama ER interactivo
 - **Reproceso:** recálculo de índices espectrales y clima por parcela
 - **Telemetría:** visor de eventos de sesión (memoria o BD)
@@ -37,7 +37,7 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 | **Creación de Parcelas** | ✅ | Dibujo de polígonos (EPSG:4326) con Leaflet-draw |
 | **Teledetección** | ✅ | Sentinel-2, 5 índices espectrales + clima |
 | **Conteo por Dron** |  | Modelo YOLO/RF-DETR — pendiente publicación |
-| **Asistente Agéntico** | ✅ | Chat RAG con Groq/Llama 3 |
+| **Asistente Agéntico** | ✅ | Chat RAG con Groq: gráficas, tablas y mapa como herramientas |
 | **Explorador de Datos** | ✅ | Consultas SQL directas + diagrama ER interactivo |
 | **Credenciales** | ✅ | BYOK efímero (Supabase, Copernicus, Groq) |
 | **Telemetría** | ✅ | Visor de eventos de sesión |
@@ -60,7 +60,7 @@ Astro + Tailwind (UI estática)  ──fetch /api──►  FastAPI (monolito mo
    servida por el gateway en /                    ├─ /api/fields    (parcelas)        ├─ Sentinel Hub / Copernicus (5 índices)
    (1 contenedor en HF Spaces)                    ├─ /api/vegetation, /api/ndvi       ├─ Open-Meteo (clima horario en DB)
                                                   ├─ /api/chat      (RAG acotado)     ├─ user_profiles  (perfiles agrónomo)
-                                                  ├─ /api/profiles  (CRUD perfiles)   └─ Groq / Llama 3 (LLM)
+                                                  ├─ /api/profiles  (CRUD perfiles)   └─ Groq / gpt-oss-120b (LLM)
                                                   ├─ /api/events    (telemetría)
                                                   ├─ /api/data      (explorador SQL)
                                                   └─ /api/count     (conteo, en desarrollo)

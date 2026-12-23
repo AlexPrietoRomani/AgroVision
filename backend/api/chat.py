@@ -24,6 +24,8 @@ Ejemplo de Integración:
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,7 +62,7 @@ async def chat(
         session (AsyncSession): Sesión de base de datos activa.
 
     Returns:
-        dict: {reply, tool_logs, session_id}.
+        dict: {reply, tool_logs, session_id, artifacts}.
     """
     if not keys.groq:
         raise HTTPException(
@@ -99,7 +101,14 @@ async def chat_history(
         session (AsyncSession): Sesión de base de datos activa.
 
     Returns:
-        list[dict]: Mensajes de chat en el formato [{'role', 'content'}].
+        list[dict]: Mensajes en el formato [{'role', 'content', 'artifacts'}].
     """
     history = await repo.get_chat_history(session, session_id, field_id=field_id)
-    return [{"role": row.role, "content": row.content} for row in history]
+    messages = []
+    for row in history:
+        # Mensajes previos a la migración 0003 no traen artefactos.
+        artifacts = getattr(row, "artifacts", None) or []
+        if isinstance(artifacts, str):
+            artifacts = json.loads(artifacts)
+        messages.append({"role": row.role, "content": row.content, "artifacts": artifacts})
+    return messages
