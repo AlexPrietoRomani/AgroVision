@@ -24,7 +24,14 @@ import time
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.alerts import DROP_INDICES, FORECAST_DAYS, evaluate_drop, evaluate_frost
+from backend.core.alerts import (
+    DROP_INDICES,
+    FORECAST_DAYS,
+    evaluate_drop,
+    evaluate_frost,
+    measure_drop,
+    measure_frost,
+)
 from backend.db import repositories as repo
 
 _logger = logging.getLogger("agrovision.alerts")
@@ -99,10 +106,17 @@ async def build_alerts(
         frost_c (float): Mínima prevista que dispara la alerta de helada.
 
     Returns:
-        dict: `{"alerts": [...], "not_evaluated": [...]}` según el contrato de la API.
+        dict: `{"alerts": [...], "not_evaluated": [...], "evaluated": [...]}`; `evaluated`
+        lleva la medida de todo lo evaluado, haya alerta o no.
     """
     alerts: list[dict] = []
     skipped: list[dict] = []
+    evaluated: list[dict] = []
+
+    def done(kind: str, field: object, variable: str, unit: str, measure: dict | None) -> None:
+        if measure:
+            head = {"type": kind, "field_id": str(field.id), "field_name": field.name}
+            evaluated.append({**head, "variable": variable, "unit": unit, **measure})
 
     def add(kind: str, field: object, variable: str, alert: dict | None) -> None:
         if alert:
@@ -132,6 +146,7 @@ async def build_alerts(
             series = await repo.get_index_series(session, field.id, index)
             alert, reason = evaluate_drop(series, drop_pct, today, index.upper())
             add("caida_indice", field, index, alert)
+            done("caida_indice", field, index, "", measure_drop(series, drop_pct, today)[0])
             if reason:
                 reasons.setdefault(reason, []).append(index.upper())
         for reason, indices in reasons.items():
@@ -145,8 +160,10 @@ async def build_alerts(
         else:
             alert, reason = evaluate_frost(forecasts[point], frost_c)
             add("helada", field, "temperature_2m_min", alert)
+            measure = measure_frost(forecasts[point], frost_c)[0]
+            done("helada", field, "temperature_2m_min", "°C", measure)
             if reason:
                 skip("helada", field, reason)
 
     alerts.sort(key=lambda a: (a["severity"] != "alta", a["date"]))
-    return {"alerts": alerts, "not_evaluated": skipped}
+    return {"alerts": alerts, "not_evaluated": skipped, "evaluated": evaluated}
