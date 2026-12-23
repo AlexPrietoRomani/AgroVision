@@ -143,7 +143,9 @@ async def _llm_chat(llm: LLMConfig, messages: list[dict], use_tools: bool) -> di
             )
         status = response.status_code
         # Google responde 400 (no 401) ante una llave inválida.
-        if status == 400 and any(m in response.text for m in ("API key not valid", "API_KEY_INVALID")):
+        if status == 400 and any(
+            m in response.text for m in ("API key not valid", "API_KEY_INVALID")
+        ):
             status = 401
         if not response.is_success:
             raise _provider_error(llm.name, status, response.headers.get("Retry-After"))
