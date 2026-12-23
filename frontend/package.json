@@ -8,7 +8,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "astro check",
-    "test": "node --test src/scripts/escape.test.js"
+    "test": "node --test src/scripts/escape.test.js src/scripts/markdown.test.js src/scripts/csv.test.js src/scripts/artifacts.test.js"
   },
   "dependencies": {
     "astro": "^5.6.0"
