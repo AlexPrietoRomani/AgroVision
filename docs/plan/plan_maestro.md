@@ -395,6 +395,38 @@ La persistencia detallada se documenta en `docs/db/diseno_db.md`.
 
 ---
 
+### Fase 11 — Chat Estable, Render Seguro y CI
+- **Estado:** [/] Implementada y verificada en local (2026-12-22); falta CI remoto.
+- **Macro-objetivo:** Reparar `POST /api/chat`, impedir ejecución de HTML externo y añadir CI.
+- **Sub fases:** SF11.1 — Backend del chat, consultas de solo lectura y CI; SF11.2 — Render seguro en la UI.
+- **Detalle, AC y tests:** [`fases/F11-chat-estable-seguro-y-ci.md`](../task/fases/F11-chat-estable-seguro-y-ci.md).
+
+---
+
+### Fase 12 — Chat con Gráficas, Tablas y Mapa como Herramientas
+- **Estado:** [ ] Pendiente.
+- **Macro-objetivo:** El modelo elige qué mostrar, el servidor aporta los datos reales y la UI los dibuja.
+- **Sub fases:** SF12.1 — Herramientas y contrato en backend; SF12.2 — Render de artefactos en la UI.
+- **Detalle, AC y tests:** [`fases/F12-chat-con-graficas-y-tablas.md`](../task/fases/F12-chat-con-graficas-y-tablas.md).
+
+---
+
+### Fase 13 — Despliegue Dual: Amplify (UI) y Hugging Face (API + UI)
+- **Estado:** [ ] Pendiente.
+- **Macro-objetivo:** Servir la UI desde Amplify contra el Space sin romper el despliegue actual.
+- **Sub fases:** SF13.1 — URL de API configurable; SF13.2 — Backend multi-origen.
+- **Detalle, AC y tests:** [`fases/F13-despliegue-amplify-y-huggingface.md`](../task/fases/F13-despliegue-amplify-y-huggingface.md).
+
+---
+
+### Fase 14 — Diseño Móvil, Modo Demo y Alertas
+- **Estado:** [ ] Pendiente.
+- **Macro-objetivo:** Uso desde el teléfono, prueba sin llaves y avisos de NDVI y helada.
+- **Sub fases:** SF14.1 — Diseño móvil y accesibilidad; SF14.2 — Modo demo sin llaves; SF14.3 — Alertas agronómicas.
+- **Detalle, AC y tests:** [`fases/F14-movil-demo-y-alertas.md`](../task/fases/F14-movil-demo-y-alertas.md).
+
+---
+
 ## 7. Apéndices
 
 ### Apéndice A — Definition of Done (DoD) Global

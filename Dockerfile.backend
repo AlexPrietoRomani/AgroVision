@@ -32,6 +32,7 @@ RUN uv sync --no-dev --frozen --no-cache
 
 # Código de la aplicación backend
 COPY --chown=user backend/ ./backend/
+COPY --chown=user supabase/migrations/ ./supabase/migrations/
 
 EXPOSE 8000
 CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

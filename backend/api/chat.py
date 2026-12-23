@@ -38,6 +38,8 @@ router = APIRouter(prefix="/api/chat", tags=["asistente"])
 class ChatRequest(BaseModel):
     """Turno del usuario hacia el agente."""
 
+    session_id: str = Field(min_length=1, max_length=128)
+    message: str = Field(min_length=1, max_length=4000, pattern=r"\S")
     field_id: str | None = Field(
         default=None,
         description="ID de la parcela asociada para acotar la consulta",
@@ -65,13 +67,13 @@ async def chat(
             status_code=400, detail="Falta la llave de Groq (pestaña Credenciales)."
         )
     field_names = [row.name for row in await repo.list_fields(session)]
-    
+
     field_name = None
     if body.field_id:
         f = await repo.get_field(session, body.field_id)
         if f:
             field_name = f.name
-            
+
     return await agent.run_agent(
         session,
         body.message,
