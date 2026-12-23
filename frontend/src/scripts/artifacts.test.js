@@ -8,6 +8,9 @@ import {
   normalizeArtifact,
   groupSeriesByUnit,
   safeFilename,
+  isIsoDateArray,
+  parseIsoDateMs,
+  formatDateTick,
 } from "./artifacts.js";
 
 describe("normalizeArtifact", () => {
@@ -99,5 +102,24 @@ describe("safeFilename", () => {
   it("sanitizes special characters", () => {
     assert.equal(safeFilename('NDVI: Lote "A" / 2026', "csv"), "ndvi-lote-a-2026.csv");
     assert.equal(safeFilename("", "png"), "artefacto.png");
+  });
+});
+
+describe("ISO date helpers", () => {
+  it("detects ISO date arrays and rejects non-ISO labels", () => {
+    assert.equal(isIsoDateArray(["2026-01-01", "2026-02-15", "2026-03-01"]), true);
+    assert.equal(isIsoDateArray(["Lote A", "Lote B"]), false);
+    assert.equal(isIsoDateArray([]), false);
+    assert.equal(isIsoDateArray(["2026-01-01", "Enero"]), false);
+  });
+
+  it("parses and formats UTC ISO dates without timezone shift", () => {
+    const ms = parseIsoDateMs("2026-03-15");
+    assert.equal(formatDateTick(ms), "2026-03-15");
+    const ms1 = parseIsoDateMs("2026-01-01");
+    const ms2 = parseIsoDateMs("2026-01-02");
+    const ms3 = parseIsoDateMs("2026-02-02");
+    assert.equal(ms2 - ms1, 86400000);
+    assert.equal(ms3 - ms2, 31 * 86400000);
   });
 });
