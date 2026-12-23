@@ -1251,7 +1251,7 @@ function setupWeatherEventListeners() {
         const isSelected = btn.id === `btn-gran-${selected}`;
         btn.className = isSelected 
           ? "flex-1 text-center py-2 bg-white text-emerald-800 font-extrabold rounded-lg text-xs shadow-sm transition-all"
-          : "flex-1 text-center py-2 text-stone-500 hover:text-stone-850 font-bold rounded-lg text-xs transition-all";
+          : "flex-1 text-center py-2 text-stone-700 hover:text-stone-900 font-bold rounded-lg text-xs transition-all";
       }
     });
     const dateFilter = $("filter-date-container");
@@ -1546,7 +1546,7 @@ function renderDynamicKPIs() {
 
     card.innerHTML = `
       <div>
-        <span class="text-[9px] font-bold text-stone-400 uppercase tracking-wide block">${esc(kpi.label)}</span>
+        <span class="text-[9px] font-bold text-stone-600 uppercase tracking-wide block">${esc(kpi.label)}</span>
         <h4 class="text-sm font-extrabold text-stone-800 mt-1">${esc(kpi.value)}</h4>
       </div>
       <div class="w-8 h-8 rounded-lg ${iconBg} ${iconColor} flex items-center justify-center text-sm shrink-0">

@@ -405,7 +405,7 @@ function buildTableHtml(artifact, compact) {
     )
     .join("")}</tbody>`;
   const textClass = compact ? "text-[11px]" : "text-xs";
-  return `<div class="overflow-x-auto max-w-full rounded border border-stone-200"><table class="w-full border-collapse ${textClass}">${caption}${thead}${tbody}</table></div>`;
+  return `<div class="overflow-x-auto max-w-full rounded border border-stone-200" tabindex="0" role="region" aria-label="${esc(artifact.title)}"><table class="w-full border-collapse ${textClass}">${caption}${thead}${tbody}</table></div>`;
 }
 
 /**

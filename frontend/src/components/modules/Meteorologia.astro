@@ -35,10 +35,10 @@
         <button id="btn-gran-horario" class="flex-1 text-center py-2 bg-white text-emerald-800 font-extrabold rounded-lg text-xs shadow-sm transition-all">
           Horario
         </button>
-        <button id="btn-gran-diario" class="flex-1 text-center py-2 text-stone-500 hover:text-stone-850 font-bold rounded-lg text-xs transition-all">
+        <button id="btn-gran-diario" class="flex-1 text-center py-2 text-stone-700 hover:text-stone-900 font-bold rounded-lg text-xs transition-all">
           Diario
         </button>
-        <button id="btn-gran-semanal" class="flex-1 text-center py-2 text-stone-500 hover:text-stone-850 font-bold rounded-lg text-xs transition-all">
+        <button id="btn-gran-semanal" class="flex-1 text-center py-2 text-stone-700 hover:text-stone-900 font-bold rounded-lg text-xs transition-all">
           Semanal
         </button>
       </div>
@@ -93,7 +93,7 @@
           </h3>
           <p class="text-xs text-stone-500 mt-0.5" id="bottom-chart-subtitle">Diferencia entre Precipitación (ingreso) y Evapotranspiración ET0 (pérdida).</p>
         </div>
-        <select id="bottom-chart-filter-select" class="text-[11px] p-2 border border-stone-200 rounded-lg bg-stone-50 font-bold focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 shrink-0">
+        <select id="bottom-chart-filter-select" aria-label="Indicador del gráfico inferior" class="text-[11px] p-2 border border-stone-200 rounded-lg bg-stone-50 font-bold focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 shrink-0">
           <option value="water_balance">Balance Hídrico (ET0 vs Precipitación)</option>
           <option value="gdd">Grados Día Acumulados (GDD)</option>
           <option value="chill_hours">Horas Frío Acumuladas</option>
@@ -120,9 +120,9 @@
         <div id="btn-indicator-gdd" class="p-3 bg-stone-50 border border-stone-200/60 rounded-xl flex items-start gap-3 cursor-pointer hover:bg-stone-100 hover:border-orange-400/40 hover:shadow-md transition-all">
           <div class="w-8 h-8 rounded-lg bg-orange-100 text-orange-600 flex items-center justify-center shrink-0"><i class="fa-solid fa-fire-flame-simple"></i></div>
           <div>
-            <span class="text-[9px] font-bold text-stone-400 uppercase">Grados Día (GDD)</span>
+            <span class="text-[9px] font-bold text-stone-600 uppercase">Grados Día (GDD)</span>
             <h4 id="val-gdd" class="text-base font-extrabold text-stone-800 mt-0.5">0.0 GD</h4>
-            <p class="text-[9px] text-stone-400">Base Temp: 10°C</p>
+            <p class="text-[9px] text-stone-600">Base Temp: 10°C</p>
           </div>
         </div>
 
@@ -130,9 +130,9 @@
         <div id="btn-indicator-chill" class="p-3 bg-stone-50 border border-stone-200/60 rounded-xl flex items-start gap-3 cursor-pointer hover:bg-stone-100 hover:border-blue-400/40 hover:shadow-md transition-all">
           <div class="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0"><i class="fa-solid fa-snowflake"></i></div>
           <div>
-            <span class="text-[9px] font-bold text-stone-400 uppercase">Horas Frío (HF)</span>
+            <span class="text-[9px] font-bold text-stone-600 uppercase">Horas Frío (HF)</span>
             <h4 id="val-chill" class="text-base font-extrabold text-stone-800 mt-0.5">0 horas</h4>
-            <p class="text-[9px] text-stone-400">Umbral: &lt; 7.2°C</p>
+            <p class="text-[9px] text-stone-600">Umbral: &lt; 7.2°C</p>
           </div>
         </div>
 
@@ -140,9 +140,9 @@
         <div id="btn-indicator-thermal" class="p-3 bg-stone-50 border border-stone-200/60 rounded-xl flex items-start gap-3 cursor-pointer hover:bg-stone-100 hover:border-red-400/40 hover:shadow-md transition-all">
           <div class="w-8 h-8 rounded-lg bg-red-100 text-red-650 flex items-center justify-center shrink-0"><i class="fa-solid fa-triangle-exclamation"></i></div>
           <div>
-            <span class="text-[9px] font-bold text-stone-400 uppercase">Estrés Térmico</span>
+            <span class="text-[9px] font-bold text-stone-600 uppercase">Estrés Térmico</span>
             <h4 id="val-thermal" class="text-base font-extrabold text-stone-800 mt-0.5">0 horas</h4>
-            <p class="text-[9px] text-stone-400">Umbral: &gt; 32°C</p>
+            <p class="text-[9px] text-stone-600">Umbral: &gt; 32°C</p>
           </div>
         </div>
 
@@ -150,9 +150,9 @@
         <div id="btn-indicator-dpv" class="p-3 bg-stone-50 border border-stone-200/60 rounded-xl flex items-start gap-3 cursor-pointer hover:bg-stone-100 hover:border-amber-400/40 hover:shadow-md transition-all">
           <div class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0"><i class="fa-solid fa-wind"></i></div>
           <div>
-            <span class="text-[9px] font-bold text-stone-400 uppercase">Estrés por DPV</span>
+            <span class="text-[9px] font-bold text-stone-600 uppercase">Estrés por DPV</span>
             <h4 id="val-dpv" class="text-base font-extrabold text-stone-800 mt-0.5">0 horas</h4>
-            <p class="text-[9px] text-stone-400">Umbral DPV: &gt; 2.0 kPa</p>
+            <p class="text-[9px] text-stone-600">Umbral DPV: &gt; 2.0 kPa</p>
           </div>
         </div>
 
@@ -160,9 +160,9 @@
         <div id="btn-indicator-frost" class="p-3 bg-stone-50 border border-stone-200/60 rounded-xl flex items-start gap-3 cursor-pointer hover:bg-stone-100 hover:border-indigo-400/40 hover:shadow-md transition-all">
           <div class="w-8 h-8 rounded-lg bg-indigo-150 text-indigo-700 flex items-center justify-center shrink-0"><i class="fa-solid fa-temperature-arrow-down"></i></div>
           <div>
-            <span class="text-[9px] font-bold text-stone-400 uppercase">Horas Heladas</span>
+            <span class="text-[9px] font-bold text-stone-600 uppercase">Horas Heladas</span>
             <h4 id="val-frost" class="text-base font-extrabold text-stone-800 mt-0.5">0 horas</h4>
-            <p class="text-[9px] text-stone-400">Umbral: &lt; 0°C</p>
+            <p class="text-[9px] text-stone-600">Umbral: &lt; 0°C</p>
           </div>
         </div>
 
@@ -170,9 +170,9 @@
         <div id="btn-indicator-et0" class="p-3 bg-stone-50 border border-stone-200/60 rounded-xl flex items-start gap-3 cursor-pointer hover:bg-stone-100 hover:border-emerald-450/40 hover:shadow-md transition-all">
           <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0"><i class="fa-solid fa-droplet-slash"></i></div>
           <div>
-            <span class="text-[9px] font-bold text-stone-400 uppercase">ET0 Acumulada</span>
+            <span class="text-[9px] font-bold text-stone-600 uppercase">ET0 Acumulada</span>
             <h4 id="val-et0" class="text-base font-extrabold text-stone-800 mt-0.5">0.0 mm</h4>
-            <p class="text-[9px] text-stone-400">Ecuación FAO-56 Penman</p>
+            <p class="text-[9px] text-stone-600">Ecuación FAO-56 Penman</p>
           </div>
         </div>
       </div>
