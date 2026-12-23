@@ -195,6 +195,7 @@ flowchart LR
 **Detalles clave:**
 - La UI envía `field_id` al endpoint `/api/weather`, pudiendo solicitar la serie horaria completa (`raw: true`).
 - El servicio obtiene las coordenadas de la parcela desde la base de datos, consulta Open-Meteo para las variables horarias, formatea e inserta de forma idempotente en `weather_data`. Devuelve la agregación mensual histórica por defecto, o la serie horaria cruda si se solicita para que la UI realice sus propios cálculos agronómicos y acumulados client-side.
+- **Solo horas observadas:** el archivo de Open-Meteo devuelve también horas futuras; no se guardan ni se devuelven (tampoco las ya guardadas). Si el rango llega a hoy y el último dato con temperatura tiene más de 24 h, se pide solo la cola (desde ese día) y se une sin duplicar; si falla, se devuelve lo guardado y se registra un aviso. La descarga completa por huecos o extremos se mantiene.
 
 
 ### 3.4 Backfill Selectivo e Incremental de Índices
