@@ -396,7 +396,7 @@ La persistencia detallada se documenta en `docs/db/diseno_db.md`.
 ---
 
 ### Fase 11 — Chat Estable, Render Seguro y CI
-- **Estado:** [ ] Pendiente.
+- **Estado:** [/] Implementada y verificada en local (2026-12-22); falta CI remoto.
 - **Macro-objetivo:** Reparar `POST /api/chat`, impedir ejecución de HTML externo y añadir CI.
 - **Sub fases:** SF11.1 — Backend del chat, consultas de solo lectura y CI; SF11.2 — Render seguro en la UI.
 - **Detalle, AC y tests:** [`fases/F11-chat-estable-seguro-y-ci.md`](../task/fases/F11-chat-estable-seguro-y-ci.md).

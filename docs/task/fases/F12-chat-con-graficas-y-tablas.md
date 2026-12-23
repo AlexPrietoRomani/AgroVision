@@ -24,10 +24,16 @@
   - [ ] Tope de puntos y filas por artefacto; series alineadas por fecha con `null` en los huecos.
   - [ ] Tests con Groq simulado que comprueban que los valores del artefacto salen de la BD.
 
+- [ ] T12.1.5 — El asistente no propone dosis, productos ni diagnósticos sin datos que los respalden; distingue dato de hipótesis.
+- [ ] T12.1.6 — Errores de SQL del usuario responden 400 con mensaje legible, sin detalles internos de SQLAlchemy.
+
 ### [ ] SF12.2 — Render de artefactos en la UI
 - [ ] T12.2.1 — Gráfica con Chart.js dentro del mensaje; unidades distintas nunca comparten eje sin rotular.
 - [ ] T12.2.2 — Tabla accesible y centrado de parcelas en el mapa.
 - [ ] T12.2.3 — Exportar CSV y PNG, ampliar, estado "escribiendo" y preguntas sugeridas.
+- [ ] T12.2.4 — Markdown básico seguro (negrita, listas, tablas) y caja de texto siempre visible.
 - **AC:** [ ] Historial recargado redibuja los artefactos · [ ] datos escapados con `esc()` · [ ] tipo desconocido no rompe el chat.
 
 > Streaming: fuera de alcance salvo que la espera medida lo justifique.
+
+> ⟳ Ajustado en SF11.2 — la prueba en navegador mostró Markdown en crudo, la caja de texto fuera de pantalla y dosis de fertilizante inventadas (T12.1.5, T12.1.6, T12.2.4).
