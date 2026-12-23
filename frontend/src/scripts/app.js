@@ -69,6 +69,12 @@ function syncLlmProviderUI(providerId) {
     $("in-llm-model").placeholder = provider.defaultModel;
     $("in-llm-model").value = llmState.models[provider.id] || "";
   }
+  const datalist = $("llm-model-suggestions");
+  if (datalist) {
+    datalist.innerHTML = provider.suggestedModels
+      .map((m) => `<option value="${esc(m.value)}">${esc(m.label)}</option>`)
+      .join("");
+  }
   if ($("llm-privacy-notice")) $("llm-privacy-notice").textContent = provider.privacyNotice;
   if ($("llm-key-link")) {
     $("llm-key-link").href = provider.keyUrl;
@@ -107,7 +113,7 @@ function updateStatus() {
         return;
       }
       const missing = [];
-      if (!s.groq) missing.push(getLlmProvider(llmState.provider).label);
+      if (!s.llm) missing.push(getLlmProvider(s.llm_provider || llmState.provider).label);
       if (!s.copernicus) missing.push("Copernicus");
       if (!s.supabase) missing.push("Supabase");
       if (missing.length === 0) {
@@ -2276,9 +2282,7 @@ async function sendChat() {
     setChatBusy(false);
   }
 }
-$("btn-chat").addEventListener("click", sendChat);
-$("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
-$("btn-new-chat")?.addEventListener("click", () => {
+function startNewChatSession() {
   chatLoadSeq += 1;
   sessionId = resetSessionId(typeof localStorage !== "undefined" ? localStorage : null);
   artifactRenderer.destroyAll();
@@ -2290,6 +2294,12 @@ $("btn-new-chat")?.addEventListener("click", () => {
   const telId = $("telemetry-session-id");
   if (telId) telId.innerText = sessionId;
   setChatBusy(false);
+}
+
+$("btn-chat").addEventListener("click", sendChat);
+$("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+$("btn-new-chat")?.addEventListener("click", () => {
+  startNewChatSession();
   track("chat_new_session", {});
 });
 
@@ -2621,6 +2631,7 @@ function logout() {
   creds = {};
   llmState = createEmptyLlmState();
   syncLlmProviderUI(llmState.provider);
+  startNewChatSession();
   $("in-copid").value = "";
   $("in-copsecret").value = "";
   $("in-sburl").value = "";
@@ -2764,8 +2775,8 @@ async function checkMissingCredentials() {
 
     if (appEnv === "production") {
       const missing = [];
-      const providerLabel = getLlmProvider(llmState.provider).label;
-      const hasLlm = Boolean(llmState.keys[llmState.provider] || s.groq);
+      const providerLabel = getLlmProvider(s.llm_provider || llmState.provider).label;
+      const hasLlm = Boolean(llmState.keys[llmState.provider] || s.llm);
       const hasCop = (creds.copId && creds.copSecret) || s.copernicus;
       const hasSb = Boolean(creds.dbUrl || (creds.sbUrl && creds.sbKey) || s.supabase);
 

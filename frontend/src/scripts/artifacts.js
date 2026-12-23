@@ -220,6 +220,37 @@ export function formatDateTick(ms) {
   return `${y}-${m}-${day}`;
 }
 
+/**
+ * Computes bar thickness from available plot width and bar count, clamped to [4, 18] px.
+ * @param {number} plotWidthPx
+ * @param {number} barCount
+ * @returns {number}
+ */
+export function computeBarThickness(plotWidthPx, barCount) {
+  const safeCount = Math.max(1, Number(barCount) || 1);
+  const safeWidth = Math.max(40, Number(plotWidthPx) || 260);
+  const raw = Math.floor((safeWidth * 0.6) / safeCount);
+  return Math.max(4, Math.min(18, raw));
+}
+
+/**
+ * Computes shared linear date bounds with padding so edge markers and bars never clip.
+ * @param {number[]} xMs
+ * @param {boolean} [hasBars]
+ * @returns {{ min: number, max: number }}
+ */
+export function computeLinearDateBounds(xMs, hasBars = false) {
+  const minMs = Math.min(...xMs);
+  const maxMs = Math.max(...xMs);
+  const span = Math.max(DAY_MS, maxMs - minMs);
+  const basePad = Math.max(DAY_MS, span * 0.04);
+  if (!hasBars) {
+    return { min: minMs - basePad, max: maxMs + basePad };
+  }
+  const barPad = Math.max(basePad, DAY_MS * 3);
+  return { min: minMs - barPad, max: maxMs + barPad };
+}
+
 function computePointRadii(data) {
   const nonNullCount = data.filter((v) => v !== null).length;
   const r = nonNullCount <= 12 ? 3.5 : 3;
@@ -232,29 +263,18 @@ function axisTitle(unit, seriesList) {
   return labels.join(" / ");
 }
 
-function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
+function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset, sharedBounds, plotWidthPx) {
   const useTwoAxes = group.units.length === 2;
   const useLinearDate = isIsoDateArray(xLabels);
   const xMs = useLinearDate ? xLabels.map(parseIsoDateMs) : [];
-  const hasBars = group.series.some((s) => s.kind === "bar");
 
   let xScale;
   if (useLinearDate) {
-    const minMs = Math.min(...xMs);
-    const maxMs = Math.max(...xMs);
-    let pad = 0;
-    if (hasBars) {
-      const sorted = [...new Set(xMs)].sort((a, b) => a - b);
-      let minStep = DAY_MS;
-      if (sorted.length > 1) {
-        minStep = Math.min(...sorted.slice(1).map((v, i) => v - sorted[i]));
-      }
-      pad = Math.max(DAY_MS / 2, minStep * 0.55);
-    }
+    const bounds = sharedBounds || computeLinearDateBounds(xMs, group.series.some((s) => s.kind === "bar"));
     xScale = {
       type: "linear",
-      min: minMs - pad,
-      max: maxMs + pad,
+      min: bounds.min,
+      max: bounds.max,
       ticks: {
         color: "#44403c",
         font: { size: 9 },
@@ -311,6 +331,8 @@ function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
     const yAxisID = useTwoAxes && unit === group.units[1] ? "y1" : "y";
     const isBar = s.kind === "bar";
     const data = useLinearDate ? s.data.map((y, i) => ({ x: xMs[i], y })) : s.data;
+    const barCount = isBar ? s.data.filter((v) => v !== null).length : 0;
+    const barThickness = isBar && useLinearDate ? computeBarThickness(plotWidthPx, barCount) : undefined;
     return {
       label: unit ? `${s.label} (${unit})` : s.label,
       data,
@@ -324,7 +346,7 @@ function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
       spanGaps: true,
       pointRadius: isBar ? undefined : computePointRadii(s.data),
       pointHoverRadius: isBar ? undefined : 5,
-      ...(isBar && useLinearDate ? { maxBarThickness: 18 } : {}),
+      ...(barThickness ? { barThickness, maxBarThickness: 18 } : {}),
     };
   });
 
@@ -335,6 +357,7 @@ function buildChartInstance(ChartCtor, canvas, xLabels, group, colorOffset) {
       responsive: true,
       maintainAspectRatio: false,
       animation: false,
+      layout: { padding: { left: 4, right: 8 } },
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: {
@@ -426,6 +449,13 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
       const ChartCtor = getChartCtor();
       const canvases = [];
       const groups = groupSeriesByUnit(artifact.series);
+      const useLinearDate = isIsoDateArray(artifact.x);
+      const sharedBounds = useLinearDate
+        ? computeLinearDateBounds(
+            artifact.x.map(parseIsoDateMs),
+            artifact.series.some((s) => s.kind === "bar"),
+          )
+        : null;
       let colorOffset = 0;
 
       for (const group of groups) {
@@ -438,7 +468,10 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
         bodyEl.appendChild(wrap);
         canvases.push(canvas);
         if (ChartCtor) {
-          dialogCharts.add(buildChartInstance(ChartCtor, canvas, artifact.x, group, colorOffset));
+          const plotWidth = Math.max(220, (wrap.clientWidth || 860) - 70);
+          dialogCharts.add(
+            buildChartInstance(ChartCtor, canvas, artifact.x, group, colorOffset, sharedBounds, plotWidth),
+          );
         }
         colorOffset += group.series.length;
       }
@@ -536,6 +569,13 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
     }
 
     const groups = groupSeriesByUnit(artifact.series);
+    const useLinearDate = isIsoDateArray(artifact.x);
+    const sharedBounds = useLinearDate
+      ? computeLinearDateBounds(
+          artifact.x.map(parseIsoDateMs),
+          artifact.series.some((s) => s.kind === "bar"),
+        )
+      : null;
     let colorOffset = 0;
     for (const group of groups) {
       const wrap = document.createElement("div");
@@ -546,7 +586,10 @@ export function createArtifactRenderer({ getChartCtor, onShowMap, getParcelName 
       wrap.appendChild(canvas);
       card.appendChild(wrap);
       canvases.push(canvas);
-      activeCharts.add(buildChartInstance(ChartCtor, canvas, artifact.x, group, colorOffset));
+      const plotWidth = Math.max(180, (wrap.clientWidth || 310) - 56);
+      activeCharts.add(
+        buildChartInstance(ChartCtor, canvas, artifact.x, group, colorOffset, sharedBounds, plotWidth),
+      );
       colorOffset += group.series.length;
     }
 
