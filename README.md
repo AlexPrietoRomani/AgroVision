@@ -29,7 +29,7 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 
 > **Próximas mejoras:** alertas automatizadas, exportación de reportes PDF/CSV.
 
-## Módulos (8)
+## Módulos (9)
 
 | Módulo | Estado | Descripción |
 |--------|--------|-------------|
@@ -37,6 +37,7 @@ Plataforma de [AgroVisión](docs/reference/description_proyecto_agrovision.md) p
 | **Creación de Parcelas** | ✅ | Dibujo de polígonos (EPSG:4326) con Leaflet-draw |
 | **Teledetección** | ✅ | Sentinel-2, 5 índices espectrales + clima |
 | **Conteo por Dron** |  | Modelo YOLO/RF-DETR — pendiente publicación |
+| **Alertas agronómicas** | ✅ | Caída de índices y riesgo de helada a 7 días (`GET /api/alerts`); clima de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, API gratuita solo para uso no comercial) |
 | **Asistente Agéntico** | ✅ | Chat RAG (Groq, Google u OpenRouter): gráficas, tablas y mapa como herramientas |
 | **Explorador de Datos** | ✅ | Consultas SQL directas + diagrama ER interactivo |
 | **Credenciales** | ✅ | BYOK efímero (Supabase, Copernicus, proveedor de LLM) |

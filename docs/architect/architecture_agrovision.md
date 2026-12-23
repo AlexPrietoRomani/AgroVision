@@ -114,7 +114,7 @@ flowchart LR
 - **Endpoints:** `POST /api/count` · `GET /api/count/{id}` (responden 503 en standby)
 
 #### 2.2.5 Asistente Agéntico (RAG)
-- **Rol:** Chat conversacional con un proveedor de LLM a elección (§3.5) y 8 herramientas tipadas de consulta y visualización (§3.5)
+- **Rol:** Chat conversacional con un proveedor de LLM a elección (§3.5) y 9 herramientas tipadas de consulta y visualización (§3.5)
 - **Endpoints:** `POST /api/chat` · `GET /api/chat/history/{session_id}`
 - **UI:** Historial de chat con tool_logs y artefactos (gráfica, tabla, mapa), input + botón enviar
 - **Backend:** `services/agent.py` (orquestación tool-calling) + `services/tools.py` (herramientas)
@@ -243,8 +243,15 @@ POST /api/chat → history + message + field_id/field_name + TOOLS_SCHEMA → pr
 | `mostrar_tabla` | `field_names[]`, `variables[]`, [fechas] | `table` |
 | `mostrar_mapa` | `field_names[]` | `map` |
 | `resumen_parcela` | `field_name` | `table` |
+| `ver_alertas` | [`field_name`] | `table` (solo si hay alertas) |
 
 Variables: `ndvi`, `evi`, `savi`, `ndwi`, `ndre`, `temp_mean_c`, `precip_mm`. Los argumentos se validan contra el esquema; uno inválido vuelve al modelo como texto, sin 500.
+
+**Alertas agronómicas (`GET /api/alerts`, Fase 14).** Reglas puras en `core/alerts.py`, datos en `services/alerts.py`. Parámetros: `field_id` (opcional; inexistente → 404), `drop_pct` 5–80 (15) y `frost_c` −10 a 10 (2). Respuesta: `alerts[]` (alta primero, luego fecha) y `not_evaluated[]`; lo no evaluado nunca se muestra como "sin riesgo".
+
+- **Caída de índice** (NDVI, EVI, SAVI, NDRE; NDWI no, cruza el cero): última observación (≤45 días) frente a la media de los 120 días anteriores (≥3 observaciones, media > 0). Media si cae `drop_pct` %, alta si el doble. No es un diagnóstico: puede ser estacional o cosecha.
+- **Helada:** `temperature_2m_min`, 7 días, `timezone=auto`, en el centroide ([Open-Meteo Forecast API](https://open-meteo.com/en/docs)). Media si mínima ≤ `frost_c`, alta si ≤ 0 °C. Máximo 5 peticiones simultáneas, 8 s de espera y caché de 1 h por coordenada a 2 decimales (por proceso).
+- **Condiciones de Open-Meteo** ([términos](https://open-meteo.com/en/terms), consultados el 2026-12-22): la API gratuita es solo para **uso no comercial**, con menos de 600 llamadas/min, 5 000/h y 10 000/día; datos CC BY 4.0 (exige atribución). Un uso comercial requiere plan de pago.
 
 **Contrato de artefactos** (`artifacts`, lista posiblemente vacía en `POST /api/chat` y en cada mensaje del historial):
 
@@ -670,7 +677,7 @@ La nueva arquitectura es **un servicio público de un solo origen** (gateway en 
 | **Abuso del ingest de telemetría** (`POST /api/events`) | Spam de eventos | Buffer **acotado** (`deque(maxlen=500)`) ✅; persistencia **off por defecto** (`EVENTS_PERSIST=false`) ✅; cubierto por rate limiting ✅. |
 | **Fuga de secretos** | Exponer llaves BYOK | Nunca se persisten; viajan en cabeceras `X-User-*` y se descartan ✅. La telemetría **redacta** claves sensibles ✅. No se loguean cabeceras ✅. `.env` fuera del bundle (`.gitignore`) ✅. |
 | **SSRF** (URLs de datos controladas por el usuario) | Forzar al server a conectar a hosts internos | El usuario solo apunta a **su propia** BD; conviene validar esquema/host de Supabase URL (📋 pendiente: allowlist de hosts). |
-| **Inyección de prompt** (agente RAG) | Manipular al LLM | El agente solo expone **8 herramientas tipadas que no modifican datos del usuario** (el clima se cachea en BD); no ejecuta acciones destructivas ✅. |
+| **Inyección de prompt** (agente RAG) | Manipular al LLM | El agente solo expone **9 herramientas tipadas que no modifican datos del usuario** (el clima se cachea en BD); no ejecuta acciones destructivas ✅. |
 | **Agotamiento de recursos** (polígonos enormes, heatmap) | OOM/CPU | `resx/resy` fijos y rango acotado en NDVI ✅; `MAX_UPLOAD_MB` en subidas ✅. |
 | **Clickjacking / MIME sniffing / XSS heredado** | Embeber la app, sniffing | Cabeceras `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` ✅. |
 | **CORS demasiado abierto** | Peticiones cross-site con credenciales | En HF la UI y la API son **mismo origen**. La UI de Amplify (`PUBLIC_API_URL` = origen del Space) llama por CORS: solo los orígenes de `ALLOWED_ORIGINS`; `*` se ignora en producción. CORS envuelve al limitador, así que 429 y 500 llegan legibles al navegador y los preflight no consumen cupo ✅. Guía: `docs/ejecucion.md` §5.7. |
